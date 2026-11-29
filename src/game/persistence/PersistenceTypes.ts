@@ -51,6 +51,10 @@ export interface SerializedPlayer {
   hp: number;
   invulnerableRemainingMs?: number;
   secondWindConsumed?: boolean;
+  isAegisOverdriveActive?: boolean;
+  aegisDurationMs?: number;
+  isUltimateChronoFrozen?: boolean;
+  chronoFreezeRemainingMs?: number;
 }
 
 export interface SerializedBomb {
@@ -64,6 +68,16 @@ export interface SerializedBomb {
   owner: string;
   bombType: string;
   isGhostBomb?: boolean;
+  ownerEntityId?: string | number;
+  landmineArmed?: boolean;
+  armedRemainingMs?: number;
+  isSliding?: boolean;
+  slideDirX?: number;
+  slideDirY?: number;
+  slideSpeed?: number;
+  reboundsLeft?: number;
+  softBlockPiercesRemaining?: number;
+  kineticPinballEnemyBonus?: boolean;
 }
 
 export interface SerializedEntity {

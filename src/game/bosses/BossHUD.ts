@@ -429,7 +429,17 @@ export class BossHUD {
     this.lastEmitTime = now;
     this.isDirty = false;
     if (this.game && this.game.events) {
-      this.game.events.emit('boss-hud-update', { ...this.state });
+      const eventsObj = this.game.events as {
+        emit: (event: string, ...args: unknown[]) => boolean;
+        listenerCount?: (event: string) => number;
+      };
+      if (
+        typeof eventsObj.listenerCount === 'function' &&
+        eventsObj.listenerCount('boss-hud-update') === 0
+      ) {
+        return;
+      }
+      eventsObj.emit('boss-hud-update', { ...this.state });
     }
   }
 }

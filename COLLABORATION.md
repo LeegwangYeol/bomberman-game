@@ -3091,3 +3091,24 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - `tests/daily_cycle52_zerogc_cloak_charge_second_wind_titan_resume.test.mjs` 신규 구축 (7대 통합 회귀 시나리오 및 10,000프레임 `SteamToyTitanBoss`·`ChaserEnemy`·`GhostEnemy`·`MiniBomberAlly`·은신 전환·블록 파괴 연속 Zero-GC 소크 테스트 전수 통과 — 10개 전 오브젝트 풀 `verifyInvariants() === true`, 풀 누수 `0`건).
     - 전체 테스트 스위트: **2,431 / 2,431 PASS (100% 통과, 0 실패, 0 스킵, +7 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1139ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+
+### 53) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): 다중 중첩 가감속(`AEGIS_OVERDRIVE`·`CHRONO_FREEZE`·해저드 마스터리·스톰프 둔화·`SPEED_UP`) 영구 이동속도 드리프트 원천 차단, 궁극기 활성 중 무손실 세이브 복원 및 풀링 VFX 누수 방지, 은신 `LANDMINE`·슬라이딩 탄성 폭탄·적/아군 폭탄 소유권 재바인딩, 3대 공격형 궁극기(`METEOR_STRIKE`·`SUPER_NOVA`·`NUCLEAR_BARRAGE`) Zero-GC 연쇄 기폭 조화 및 무리스너 HUD 브리지 무할당 가드 완결 (Daily Auto-Maintenance: 2026-11-30 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **다중 중첩 이동속도 보정 영구 기본속도(`playerSpeed`) 드리프트 원천 차단 (`GameScene.ts`)**:
+       - `activeAegisSpeedBonus` 추적 필드와 정규화된 `getPermanentBaseSpeed()` / `recomputeEffectivePlayerSpeed()` 헬퍼를 도입하여 `AEGIS_OVERDRIVE` 재발동 시 `+40` 중복 가산, `AEGIS_OVERDRIVE`·`CHRONO_FREEZE` 활성 중 해저드 마스터리 대시(`applyMasterySpeedBurst`)가 일시적 궁극기 가속을 영구 기본속도로 오인해 증폭하던 버그, 그리고 둔화·가속 중 `SPEED_UP` 획득(`collectItem`) 또는 `captureRunState()` 실행 시 일시 보정치가 영구 스탯에 고착되던 결함을 근본 해결.
+    2. **궁극기(`AEGIS_OVERDRIVE`·`CHRONO_FREEZE`) 무손실 세이브 복원 및 풀링 VFX 누수 차단 (`PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `onResumeRunState()` 진입 시 `teardownActiveUltimateStates()` 및 `clearMasteryAndDebuffTimers()`를 선행 실행하여 기존 `aegisDomeVisual`·`chronoStasisVisual`(`graphicsPool` / `rectPool`) 미반환 누수와 `isTimeFrozen` 영구 고착을 차단하고, `SerializedPlayer`에 `invulnerableRemainingMs`, `isAegisOverdriveActive`, `aegisDurationMs`, `isUltimateChronoFrozen`, `chronoFreezeRemainingMs`를 직렬화·복원하여 궁극기 도중 저장·이어하기 시 잔여 시간, 방벽·정지 VFX, 폭탄 신관 일시정지 상태를 무손실 복구.
+    3. **폭탄 세이브·복원 정밀화(은신 `LANDMINE`·슬라이딩 기구학·적/아군 소유권 재바인딩) (`PersistenceTypes.ts`, `GameScene.ts`)**:
+       - 이미 장전 완료된 은신 지뢰(`landmineArmed === true`, `alpha = 0.28`, `scale = 0.92`)가 복원 직후 400ms 동안 노출되던 결함을 수정하고, `PIERCING_BOMB`(`0xf97316`)·`RICOCHET_BOMB`(`0xec4899`) 비차폐 식별 틴트 및 슬라이딩 폭탄 기구학(`isSliding`, `slideDirX/Y`, `slideSpeed`, `reboundsLeft`, `softBlockPiercesRemaining`, `kineticPinballEnemyBonus`)을 보존.
+       - 복원 엔티티의 직렬화 `id`를 유지하고 `SerializedBomb.ownerEntityId`를 통해 복수 활성 적/아군 중 정확한 소유자(`BomberEnemy`, `ChaserEnemy`, `MiniBomberAlly`)에 `enemy`/`ally` 참조·`activeBombs` 카운터·`ignoringColliders` 자가 충돌 면제를 재바인딩.
+    4. **3대 공격형 궁극기 Zero-GC 연쇄 기폭 일원화 및 무리스너 HUD 브리지 무할당 가드 (`GameScene.ts`, `BossHUD.ts`)**:
+       - `executeMeteorStrike()`, `executeSuperNova()`, `executeNuclearBarrage()` 모두 `destroyedBlocksThisTick` 기록 및 사전 할당된 `scratchChainStack` + `detonateStackedChainRange()` 연쇄 기폭(`isChainDetonated = true`)을 사용하도록 통일하여 `NUCLEAR_BARRAGE` 폭탄 연쇄 기폭 누락 해결과 `chain_reaction` 특성 보너스 일관성을 달성.
+       - `GameScene.emitStatsUpdate()` 및 `BossHUD.emitState()`에서 `listenerCount(...) === 0`일 때 스냅샷 복제 객체 생성을 즉시 생략하여 헤드리스 시뮬레이션·비구독 구간의 불필요한 힙 할당을 제거.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle53_zerogc_ultimate_speed_bomb_owner_resume.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 오브젝트 풀·궁극기·가감속·`SteamToyTitanBoss`·세이브 복원 연속 Zero-GC 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 누수 `0`건).
+    - 전체 테스트 스위트: **2,436 / 2,436 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1135ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
