@@ -746,6 +746,7 @@ interface ISceneVfxPools {
     acquire: () => Phaser.GameObjects.Rectangle;
     release: (r: Phaser.GameObjects.Rectangle) => void;
   };
+  registerTransientVfxCleanup?: (cleanup: () => void) => (() => void) | undefined;
 }
 
 export interface PlayerLike {
@@ -765,7 +766,8 @@ export function renderMeteorReticle(
   onImpact?: () => void
 ): Phaser.GameObjects.Graphics | null {
   if (!scene || !scene.add || !scene.time) return null;
-  const pool = (scene as unknown as ISceneVfxPools).graphicsPool;
+  const scenePools = scene as unknown as ISceneVfxPools;
+  const pool = scenePools.graphicsPool;
   const g: Phaser.GameObjects.Graphics | null = pool ? pool.acquire() : scene.add.graphics();
   if (!g) return null;
   if (typeof g.setActive === 'function') g.setActive(true);
@@ -776,9 +778,18 @@ export function renderMeteorReticle(
   const safeWarningMs = Number.isFinite(warningMs) && warningMs > 0 ? warningMs : 16;
   let elapsed = 0;
   let reticleReleased = false;
+  let timer: Phaser.Time.TimerEvent | undefined;
+  let unregisterCleanup: (() => void) | undefined;
   const releaseReticle = () => {
     if (reticleReleased) return;
     reticleReleased = true;
+    unregisterCleanup?.();
+    unregisterCleanup = undefined;
+    if (timer) {
+      const tRef = timer;
+      timer = undefined;
+      tRef.remove?.(false);
+    }
     if (pool) {
       if ((scene as unknown as ISceneVfxPools).graphicsPool === pool) {
         pool.release(g);
@@ -787,15 +798,15 @@ export function renderMeteorReticle(
       g.destroy();
     }
   };
-  const timer = scene.time.addEvent({
+  unregisterCleanup = scenePools.registerTransientVfxCleanup?.(releaseReticle);
+  timer = scene.time.addEvent({
     delay: 16,
     repeat: Math.max(0, Math.floor(safeWarningMs / 16)),
     callback: () => {
       elapsed += 16;
       const progress = Math.min(1.0, elapsed / safeWarningMs);
-      if (!g || !g.active || (scene as unknown as { isGameOver?: boolean }).isGameOver) {
+      if (reticleReleased || !g || !g.active || (scene as unknown as { isGameOver?: boolean }).isGameOver) {
         releaseReticle();
-        timer?.remove();
         return;
       }
       g.clear();
@@ -828,7 +839,6 @@ export function renderMeteorReticle(
 
       if (progress >= 1.0) {
         releaseReticle();
-        timer?.remove();
         if (onImpact) onImpact();
       }
     },
@@ -850,7 +860,8 @@ export function renderMeteorStreak(
 
   const startX = targetX - 80;
   const startY = targetY - 260;
-  const cPool = (scene as unknown as ISceneVfxPools).circlePool;
+  const scenePools = scene as unknown as ISceneVfxPools;
+  const cPool = scenePools.circlePool;
 
   const meteor = cPool ? cPool.acquire() : scene.add.circle(startX, startY, 9, 0xffedd5, 1.0);
   if (meteor) {
@@ -888,9 +899,19 @@ export function renderMeteorStreak(
   }
 
   let streakReleased = false;
+  let streakTween: Phaser.Tweens.Tween | undefined;
+  let unregisterStreak: (() => void) | undefined;
   const releaseStreak = () => {
     if (streakReleased) return;
     streakReleased = true;
+    unregisterStreak?.();
+    unregisterStreak = undefined;
+    if (streakTween) {
+      const tw = streakTween;
+      streakTween = undefined;
+      tw.stop?.();
+    }
+    scene.tweens?.killTweensOf?.(primaryTarget);
     const poolStillActive = cPool && (scene as unknown as ISceneVfxPools).circlePool === cPool;
     if (meteor) {
       if (cPool) {
@@ -907,14 +928,16 @@ export function renderMeteorStreak(
       }
     }
   };
+  unregisterStreak = scenePools.registerTransientVfxCleanup?.(releaseStreak);
 
-  scene.tweens.add({
+  streakTween = scene.tweens.add({
     targets: primaryTarget,
     x: targetX,
     y: targetY,
     duration: 280,
     ease: 'Quad.easeIn',
     onUpdate: () => {
+      if (streakReleased) return;
       if (meteor && corona) {
         corona.x = meteor.x;
         corona.y = meteor.y;
@@ -930,9 +953,13 @@ export function renderMeteorStreak(
             .setRadius(r).setFillStyle(0xfbbf24, 0.8).setAlpha(0.8).setScale(1);
           ember.setDepth(RENDER_DEPTH.EXPLOSIONS + 5);
           let emberReleased = false;
+          let unregisterEmber: (() => void) | undefined;
           const releaseEmber = () => {
             if (emberReleased) return;
             emberReleased = true;
+            unregisterEmber?.();
+            unregisterEmber = undefined;
+            scene.tweens?.killTweensOf?.(ember);
             if (cPool) {
               if ((scene as unknown as ISceneVfxPools).circlePool === cPool) {
                 cPool.release(ember);
@@ -941,6 +968,7 @@ export function renderMeteorStreak(
               ember.destroy();
             }
           };
+          unregisterEmber = scenePools.registerTransientVfxCleanup?.(releaseEmber);
           scene.tweens.add({
             targets: ember,
             alpha: 0,
@@ -953,12 +981,16 @@ export function renderMeteorStreak(
       }
     },
     onComplete: () => {
+      streakTween = undefined;
       releaseStreak();
       if (typeof onTouchdown === 'function' && !(scene as unknown as { isGameOver?: boolean }).isGameOver) {
         onTouchdown();
       }
     },
-    onStop: releaseStreak,
+    onStop: () => {
+      streakTween = undefined;
+      releaseStreak();
+    },
   });
 }
 
@@ -975,7 +1007,8 @@ export function renderSuperNovaWave(
   durationMs: number = 320
 ): void {
   if (!scene || !scene.add || !scene.tweens) return;
-  const pool = (scene as unknown as ISceneVfxPools).graphicsPool;
+  const scenePools = scene as unknown as ISceneVfxPools;
+  const pool = scenePools.graphicsPool;
   const g = pool ? pool.acquire() : scene.add.graphics();
   if (!g) return;
   if (typeof g.setActive === 'function') g.setActive(true);
@@ -984,9 +1017,18 @@ export function renderSuperNovaWave(
   g.setDepth(RENDER_DEPTH.SHOCKWAVES);
 
   let waveReleased = false;
+  let counterTween: Phaser.Tweens.Tween | undefined;
+  let unregisterWave: (() => void) | undefined;
   const releaseWave = () => {
     if (waveReleased) return;
     waveReleased = true;
+    unregisterWave?.();
+    unregisterWave = undefined;
+    if (counterTween) {
+      const tw = counterTween;
+      counterTween = undefined;
+      tw.stop?.();
+    }
     if (pool) {
       if ((scene as unknown as ISceneVfxPools).graphicsPool === pool) {
         pool.release(g);
@@ -995,15 +1037,16 @@ export function renderSuperNovaWave(
       g.destroy();
     }
   };
+  unregisterWave = scenePools.registerTransientVfxCleanup?.(releaseWave);
 
-  scene.tweens.addCounter({
+  counterTween = scene.tweens.addCounter({
     from: 0,
     to: 1,
     duration: durationMs,
     ease: 'Cubic.easeOut',
     onUpdate: (tween: Phaser.Tweens.Tween) => {
       const p = tween.getValue() ?? 0;
-      if (!g || !g.active) return;
+      if (waveReleased || !g || !g.active) return;
       g.clear();
 
       // Outer wave
@@ -1020,8 +1063,14 @@ export function renderSuperNovaWave(
       g.lineStyle(2 * (1 - pOuter) + 0.5, SUPERNOVA_RING_COLORS[2], 0.7 * (1 - pOuter));
       g.strokeCircle(centerX, centerY, pOuter * (maxRadius * 0.7));
     },
-    onComplete: releaseWave,
-    onStop: releaseWave,
+    onComplete: () => {
+      counterTween = undefined;
+      releaseWave();
+    },
+    onStop: () => {
+      counterTween = undefined;
+      releaseWave();
+    },
   });
 }
 
@@ -1111,7 +1160,8 @@ export function renderScorchDecal(
   durationMs: number = 2000
 ): void {
   if (!scene || !scene.add || !scene.tweens) return;
-  const pool = (scene as unknown as ISceneVfxPools).graphicsPool;
+  const scenePools = scene as unknown as ISceneVfxPools;
+  const pool = scenePools.graphicsPool;
   const decal = pool ? pool.acquire() : scene.add.graphics();
   if (!decal) return;
   if (typeof decal.setActive === 'function') decal.setActive(true);
@@ -1127,9 +1177,13 @@ export function renderScorchDecal(
   decal.fillCircle(x, y, 9);
 
   let decalReleased = false;
+  let unregisterDecal: (() => void) | undefined;
   const releaseDecal = () => {
     if (decalReleased) return;
     decalReleased = true;
+    unregisterDecal?.();
+    unregisterDecal = undefined;
+    scene.tweens?.killTweensOf?.(decal);
     if (pool) {
       if ((scene as unknown as ISceneVfxPools).graphicsPool === pool) {
         pool.release(decal);
@@ -1138,6 +1192,7 @@ export function renderScorchDecal(
       decal.destroy();
     }
   };
+  unregisterDecal = scenePools.registerTransientVfxCleanup?.(releaseDecal);
 
   scene.tweens.add({
     targets: decal,

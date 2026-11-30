@@ -312,6 +312,9 @@ import type {
   SerializedItem,
   SerializedEntity,
   SerializedBossState,
+  SerializedBossProjectileState,
+  SerializedBossShockwaveState,
+  SerializedBossTelegraphState,
   SerializedPoisonMistTile,
 } from './persistence/PersistenceTypes.ts';
 
@@ -546,6 +549,9 @@ export default class GameScene extends Phaser.Scene {
   private static readonly VALID_BOSS_STATE_SET: ReadonlySet<string> = new Set<string>(
     Object.values(BossState)
   );
+  private static readonly VALID_BOSS_PROJ_TYPE_SET: ReadonlySet<number> = new Set<number>(
+    Object.values(BossProjectileType)
+  );
 
   private allocBombId(prefix: string = 'bomb'): string {
     this.nextBombUid = (this.nextBombUid + 1) >>> 0;
@@ -671,14 +677,79 @@ export default class GameScene extends Phaser.Scene {
     }
   }
 
-  private releaseAllActiveBombResources(): void {
+  private releaseBombOwnerCapacity(
+    owner: string,
+    isGhostBomb: boolean,
+    enemy?: BaseEntity | BomberEnemy | ChaserEnemy | Phaser.GameObjects.GameObject | null,
+    ally?: MiniBomberAlly | Phaser.GameObjects.GameObject | null,
+    emitStats: boolean = true
+  ): void {
+    if (owner === 'player' && !isGhostBomb) {
+      this.activeBombs = Math.max(0, this.activeBombs - 1);
+      if (emitStats) {
+        this.emitStatsUpdate();
+      }
+    } else if (owner === 'enemy' && enemy) {
+      if ('onBombExploded' in enemy && typeof enemy.onBombExploded === 'function') {
+        enemy.onBombExploded();
+      } else if (typeof (enemy as { activeBombs?: number }).activeBombs === 'number') {
+        (enemy as { activeBombs: number }).activeBombs = Math.max(
+          0,
+          (enemy as { activeBombs: number }).activeBombs - 1
+        );
+      }
+    } else if (owner === 'ally' && ally) {
+      if ('onBombExploded' in ally && typeof ally.onBombExploded === 'function') {
+        ally.onBombExploded();
+      } else if (typeof (ally as { activeBombs?: number }).activeBombs === 'number') {
+        (ally as { activeBombs: number }).activeBombs = Math.max(
+          0,
+          (ally as { activeBombs: number }).activeBombs - 1
+        );
+      }
+    }
+  }
+
+  private releaseAllActiveBombResources(notifyOwners: boolean = false): void {
     if (!this.bombs || typeof this.bombs.getChildren !== 'function') return;
     const children = this.bombs.getChildren();
     for (let i = 0; i < children.length; i++) {
       const b = children[i] as Phaser.Physics.Arcade.Sprite | undefined;
       if (b) {
+        if (notifyOwners && b.active && typeof b.getData === 'function') {
+          const bOwner = (b.getData('owner') as string | undefined) || 'player';
+          const bGhost = Boolean(b.getData('isGhostBomb'));
+          const bEnemy = b.getData('enemy') as BaseEntity | undefined;
+          const bAlly = b.getData('ally') as MiniBomberAlly | undefined;
+          this.releaseBombOwnerCapacity(bOwner, bGhost, bEnemy, bAlly, false);
+        }
         this.resetPooledBombState(b);
       }
+    }
+  }
+
+  private releaseAllActiveExplosions(): void {
+    if (!this.explosions || typeof this.explosions.getChildren !== 'function') return;
+    const children = this.explosions.getChildren();
+    for (let i = 0; i < children.length; i++) {
+      const exp = children[i] as Phaser.Physics.Arcade.Sprite | undefined;
+      if (!exp) continue;
+      if (typeof exp.getData === 'function') {
+        const prevCleanup = exp.getData('expCleanupTimer') as Phaser.Time.TimerEvent | undefined;
+        if (prevCleanup && prevCleanup !== (exp as unknown)) {
+          prevCleanup.paused = false;
+          prevCleanup.remove?.(false);
+          if (
+            typeof (this.time as unknown as { removeEvent?: (ev: Phaser.Time.TimerEvent) => void })
+              ?.removeEvent === 'function'
+          ) {
+            this.time.removeEvent(prevCleanup);
+          }
+          exp.setData('expCleanupTimer', undefined);
+        }
+      }
+      this.tweens?.killTweensOf?.(exp);
+      this.safeDisableSpriteBody(exp);
     }
   }
 
@@ -964,26 +1035,7 @@ export default class GameScene extends Phaser.Scene {
 
     this.resetPooledBombState(bomb);
     this.safeDisableSpriteBody(bomb);
-
-    if (owner === 'player' && !isGhostBomb) {
-      this.activeBombs = Math.max(0, this.activeBombs - 1);
-      this.emitStatsUpdate();
-    } else if (owner === 'enemy' && enemy) {
-      if ('onBombExploded' in enemy && typeof enemy.onBombExploded === 'function') {
-        enemy.onBombExploded();
-      } else if (typeof (enemy as { activeBombs?: number }).activeBombs === 'number') {
-        (enemy as { activeBombs: number }).activeBombs = Math.max(
-          0,
-          (enemy as { activeBombs: number }).activeBombs - 1
-        );
-      }
-    } else if (owner === 'ally' && ally) {
-      if ('onBombExploded' in ally && typeof ally.onBombExploded === 'function') {
-        ally.onBombExploded();
-      } else if (typeof ally.activeBombs === 'number') {
-        ally.activeBombs = Math.max(0, ally.activeBombs - 1);
-      }
-    }
+    this.releaseBombOwnerCapacity(owner, isGhostBomb, enemy, ally, true);
 
     this.spawnFloatingText(bx, by - 20, '⚡ EMP DISARMED!', '#38bdf8');
   }
@@ -1539,6 +1591,73 @@ export default class GameScene extends Phaser.Scene {
   private activeChronoFreezeTimer: Phaser.Time.TimerEvent | null = null;
   private activeChronoSpeedBoost: number = 0;
   private activeAegisSpeedBonus: number = 0;
+  private runGenerationId: number = 0;
+  private readonly pendingTransientTimers: Set<Phaser.Time.TimerEvent> = new Set();
+  private readonly pendingTransientCleanups: Set<() => void> = new Set();
+
+  public registerTransientVfxCleanup(cleanup: () => void): (() => void) | undefined {
+    const cleanups = this.pendingTransientCleanups;
+    if (!cleanups) return undefined;
+    cleanups.add(cleanup);
+    return () => {
+      cleanups.delete(cleanup);
+    };
+  }
+
+  private scheduleTransientCall(delayMs: number, callback: () => void): Phaser.Time.TimerEvent | undefined {
+    if (!this.time?.delayedCall) return undefined;
+    const timers = this.pendingTransientTimers;
+    if (!timers) {
+      return this.time.delayedCall(delayMs, callback);
+    }
+    const expectedGen = this.runGenerationId ?? 0;
+    const timerRef: Phaser.Time.TimerEvent | undefined = this.time.delayedCall(delayMs, () => {
+      if (timerRef) {
+        timers.delete(timerRef);
+      }
+      if ((this.runGenerationId ?? 0) !== expectedGen) return;
+      callback();
+    });
+    if (timerRef) {
+      timers.add(timerRef);
+    }
+    return timerRef;
+  }
+
+  private abortPendingTransientEffects(): void {
+    this.runGenerationId = ((this.runGenerationId ?? 0) + 1) >>> 0;
+    if (this.pendingTransientTimers && this.pendingTransientTimers.size > 0) {
+      for (const t of this.pendingTransientTimers) {
+        t.paused = false;
+        t.remove?.(false);
+        if (
+          typeof (this.time as unknown as { removeEvent?: (ev: Phaser.Time.TimerEvent) => void })
+            ?.removeEvent === 'function'
+        ) {
+          this.time.removeEvent(t);
+        }
+      }
+      this.pendingTransientTimers.clear();
+    }
+    if (this.pendingTransientCleanups && this.pendingTransientCleanups.size > 0) {
+      for (const cleanup of this.pendingTransientCleanups) {
+        try {
+          cleanup();
+        } catch {
+          // Safe cleanup guard
+        }
+      }
+      this.pendingTransientCleanups.clear();
+    }
+    if (!this.isGameOver && this.physics?.world?.isPaused) {
+      this.physics.world.resume();
+    }
+    this.isHitStopActive = false;
+    if (this.hitStopTimeout) {
+      clearTimeout(this.hitStopTimeout);
+      this.hitStopTimeout = null;
+    }
+  }
 
   public getPermanentBaseSpeed(): number {
     let totalActiveDelta = 0;
@@ -1572,6 +1691,7 @@ export default class GameScene extends Phaser.Scene {
 
   private teardownActiveUltimateStates(): void {
     const baseSpeed = this.getPermanentBaseSpeed();
+    this.abortPendingTransientEffects();
     if (this.activeChronoFreezeTimer) {
       this.activeChronoFreezeTimer.remove?.(false);
       this.activeChronoFreezeTimer = null;
@@ -2091,6 +2211,8 @@ export default class GameScene extends Phaser.Scene {
   private onModeChanged = (mode: string) => {
     const normalized = (mode || '').toLowerCase();
     this.cancelModeChainTimers();
+    this.teardownActiveUltimateStates();
+    this.releaseAllActiveExplosions();
     if (normalized === 'boss_rush') {
       this.activeGameMode = GameModeType.BOSS_RUSH;
       this.currentBossIndex = 0;
@@ -2291,8 +2413,29 @@ export default class GameScene extends Phaser.Scene {
     this.cancelModeChainTimers();
     this.clearMasteryAndDebuffTimers();
     this.teardownActiveUltimateStates();
+    this.releaseAllActiveExplosions();
     this.isInvulnerable = false;
     this.shieldInvulnerableUntil = 0;
+    this.isDashing = false;
+    this.dashElapsedMs = 0;
+    this.dashBufferRemaining = 0;
+    this.bombBufferRemaining = 0;
+    this.ultBufferRemaining = 0;
+    this.dashSpeedBurstRemaining = 0;
+    this.dashSpeedBurstMultiplier = 1.0;
+    this.phaseJitterRemaining = 0;
+    this.portalCooldown = 0;
+    if (this.dashDecoyTimer) {
+      this.dashDecoyTimer.remove?.(false);
+      this.dashDecoyTimer = null;
+    }
+    this.dashDecoyTarget.active = false;
+    if (this.player) {
+      this.player.setVelocity?.(0, 0);
+      this.player.clearTint?.();
+      this.player.setScale?.(1, 1);
+      this.player.setAngle?.(0);
+    }
     this.clearCrisisBonusBombs();
     this.clearPoisonMist();
 
@@ -2476,6 +2619,8 @@ export default class GameScene extends Phaser.Scene {
           }
           this.isTimeFrozen = this.hasBuff('TIME_FREEZE') || this.isUltimateChronoFrozen;
           this.isCloaked = this.hasBuff('CLOAK');
+          const restoredJitterBuff = this.findBuff('PHASE_JITTER');
+          this.phaseJitterRemaining = restoredJitterBuff ? Math.max(0, restoredJitterBuff.remainingMs) : 0;
           if (this.player) {
             this.player.setAlpha?.(this.isCloaked ? 0.35 : 1.0);
           }
@@ -2733,8 +2878,21 @@ export default class GameScene extends Phaser.Scene {
           ent.overheadUI.maxHp = ent.maxHp;
           ent.overheadUI.update(ent.x, ent.y, ent.hp);
         }
-        if (ent instanceof BomberEnemy && ent.hp === 1) {
-          ent.changeState(EnemyState.ENRAGED);
+        const savedAiState = typeof se.aiState === 'string' ? se.aiState.toUpperCase() : '';
+        (ent as unknown as { _restoredWasEvading?: boolean })._restoredWasEvading =
+          savedAiState === EnemyState.EVADING;
+        if (ent instanceof BomberEnemy) {
+          if (ent.hp === 1 || savedAiState === EnemyState.ENRAGED) {
+            ent.changeState(EnemyState.ENRAGED);
+          } else if (savedAiState === EnemyState.PATROL) {
+            ent.changeState(EnemyState.PATROL);
+          }
+        } else if (ent instanceof ChaserEnemy) {
+          if (savedAiState === EnemyState.IDLE) {
+            ent.changeState(EnemyState.IDLE);
+          } else if (savedAiState === EnemyState.PATROL) {
+            ent.changeState(EnemyState.PATROL);
+          }
         }
         if (!ent.dropShadow || !ent.dropShadow.active) {
           this.attachEntityDropShadow(ent, ent.dropShadowScale || 1.0);
@@ -2839,7 +2997,7 @@ export default class GameScene extends Phaser.Scene {
 
     // 4c. Restore active bombs when explicitly serialized (Zero-GC in-place pooled sprite recycling)
     if (this.bombs && Array.isArray(state.activeBombs)) {
-      this.releaseAllActiveBombResources();
+      this.releaseAllActiveBombResources(true);
       this.deactivatePooledGroupSprites(this.bombs);
       this.activeBombs = 0;
       for (let bi = 0; bi < state.activeBombs.length; bi++) {
@@ -3053,6 +3211,38 @@ export default class GameScene extends Phaser.Scene {
           this.activeBombs++;
         }
       }
+
+      // Reconstruct safe bomb-evasion escape trajectories for revived enemy bombers/chasers
+      if (this.enemies && this.map && this.map.length === ROWS) {
+        this.persistentHazardMask.clear();
+        const restoredBombsList = this.bombs.getChildren();
+        for (let rbi = 0; rbi < restoredBombsList.length; rbi++) {
+          const rb = restoredBombsList[rbi] as Phaser.Physics.Arcade.Sprite | undefined;
+          if (rb && rb.active) {
+            this.persistentHazardMask.setCoord(
+              Math.floor(rb.y / TILE_SIZE),
+              Math.floor(rb.x / TILE_SIZE),
+              1
+            );
+          }
+        }
+        const revivedEnemyList = this.enemies.getChildren();
+        for (let rei = 0; rei < revivedEnemyList.length; rei++) {
+          const re = revivedEnemyList[rei] as unknown as BaseEntity & {
+            _restoredWasEvading?: boolean;
+            activeBombs?: number;
+          };
+          if (!re || !re.active || re.isDead) continue;
+          const wasEvading = Boolean(re._restoredWasEvading);
+          re._restoredWasEvading = false;
+          if (
+            (re instanceof BomberEnemy || re instanceof ChaserEnemy) &&
+            (wasEvading || (re.activeBombs ?? 0) > 0)
+          ) {
+            re.resumeBombEvasion(this.map, this.persistentHazardMask, re.bombPower);
+          }
+        }
+      }
     } else if (this.isTimeFrozen) {
       this.setActiveBombsFrozen(true);
     }
@@ -3154,13 +3344,131 @@ export default class GameScene extends Phaser.Scene {
           this.activeBoss.enrageGauge = Math.max(0, Math.min(100, sb.enrageGauge));
         }
         if (typeof sb.bossState === 'string' && GameScene.VALID_BOSS_STATE_SET.has(sb.bossState)) {
-          this.activeBoss.bossState = sb.bossState as BossState;
+          const restoredState = sb.bossState as BossState;
+          this.activeBoss.bossState = restoredState;
+          const baseCfgSpeed = this.activeBoss.config.baseSpeed;
+          const isFloraBoss = this.activeBoss instanceof MutantFloraBoss;
+          const defaultStateSpeed =
+            restoredState === BossState.ENRAGED
+              ? baseCfgSpeed * (isFloraBoss ? 2.0 : 1.6)
+              : restoredState === BossState.PHASE_2
+                ? baseCfgSpeed * (isFloraBoss ? 1.5 : 1.35)
+                : baseCfgSpeed;
+          this.activeBoss.currentSpeed =
+            typeof sb.currentSpeed === 'number' && Number.isFinite(sb.currentSpeed) && sb.currentSpeed >= 0
+              ? sb.currentSpeed
+              : defaultStateSpeed;
+          if (restoredState === BossState.INTRO || restoredState === BossState.INTERMISSION) {
+            const fallbackTimerMs =
+              restoredState === BossState.INTERMISSION
+                ? this.activeBoss.intermissionDurationMs
+                : this.activeBoss.introDurationMs;
+            this.activeBoss.stateTimerMs =
+              typeof sb.stateTimerMs === 'number' && Number.isFinite(sb.stateTimerMs) && sb.stateTimerMs > 0
+                ? sb.stateTimerMs
+                : fallbackTimerMs;
+          } else {
+            this.activeBoss.stateTimerMs = 0;
+          }
+          const restoredIFramesMs =
+            typeof sb.iFrameTimerMs === 'number' && Number.isFinite(sb.iFrameTimerMs) && sb.iFrameTimerMs > 0
+              ? sb.iFrameTimerMs
+              : 0;
+          const restoredStunRecovMs =
+            typeof sb.stunRecoveryImmunityTimerMs === 'number' &&
+            Number.isFinite(sb.stunRecoveryImmunityTimerMs) &&
+            sb.stunRecoveryImmunityTimerMs > 0
+              ? sb.stunRecoveryImmunityTimerMs
+              : 0;
+          this.activeBoss.iFrameTimerMs = restoredState === BossState.STUNNED ? 0 : restoredIFramesMs;
+          this.activeBoss.stunRecoveryImmunityTimerMs =
+            restoredState === BossState.STUNNED ? 0 : restoredStunRecovMs;
           this.activeBoss.isInvulnerable =
-            sb.bossState === BossState.INTRO || sb.bossState === BossState.INTERMISSION;
+            restoredState === BossState.INTRO ||
+            restoredState === BossState.INTERMISSION ||
+            this.activeBoss.iFrameTimerMs > 0;
           if (typeof sb.stunTimerMs === 'number' && Number.isFinite(sb.stunTimerMs) && sb.stunTimerMs > 0) {
             this.activeBoss.stunTimerMs = sb.stunTimerMs;
           } else if (sb.bossState === BossState.STUNNED && this.activeBoss.stunTimerMs <= 0) {
             this.activeBoss.stunTimerMs = 1500;
+          }
+        }
+        if (this.bossAttackManager) {
+          if (Array.isArray(sb.bossProjectiles)) {
+            this.bossAttackManager.projectilePool.releaseAll();
+            for (let bpi = 0; bpi < sb.bossProjectiles.length; bpi++) {
+              const sp = sb.bossProjectiles[bpi];
+              if (!sp) continue;
+              const pType =
+                typeof sp.type === 'number' && GameScene.VALID_BOSS_PROJ_TYPE_SET.has(sp.type)
+                  ? (sp.type as BossProjectileType)
+                  : BossProjectileType.GATLING_SEED;
+              const px = typeof sp.x === 'number' && Number.isFinite(sp.x) ? sp.x : this.activeBoss.x;
+              const py = typeof sp.y === 'number' && Number.isFinite(sp.y) ? sp.y : this.activeBoss.y;
+              const pvx = typeof sp.vx === 'number' && Number.isFinite(sp.vx) ? sp.vx : 0;
+              const pvy = typeof sp.vy === 'number' && Number.isFinite(sp.vy) ? sp.vy : 0;
+              const prad = typeof sp.radius === 'number' && Number.isFinite(sp.radius) && sp.radius > 0 ? sp.radius : 6;
+              const pmax =
+                typeof sp.maxDurationMs === 'number' && Number.isFinite(sp.maxDurationMs) && sp.maxDurationMs > 0
+                  ? sp.maxDurationMs
+                  : 3000;
+              const prem =
+                typeof sp.timerMs === 'number' && Number.isFinite(sp.timerMs) && sp.timerMs > 0
+                  ? sp.timerMs
+                  : pmax;
+              const proj = this.bossAttackManager.spawnProjectile(pType, px, py, pvx, pvy, prad, pmax);
+              if (!proj) break;
+              proj.timerMs = prem;
+              proj.damage = typeof sp.damage === 'number' && Number.isFinite(sp.damage) ? sp.damage : 1;
+              proj.homing = Boolean(sp.homing);
+              proj.targetX = typeof sp.targetX === 'number' && Number.isFinite(sp.targetX) ? sp.targetX : 0;
+              proj.targetY = typeof sp.targetY === 'number' && Number.isFinite(sp.targetY) ? sp.targetY : 0;
+            }
+          }
+          if (Array.isArray(sb.bossShockwaves)) {
+            this.bossAttackManager.shockwavePool.releaseAll();
+            for (let bsi = 0; bsi < sb.bossShockwaves.length; bsi++) {
+              const ssw = sb.bossShockwaves[bsi];
+              if (!ssw) continue;
+              const ox = typeof ssw.originX === 'number' && Number.isFinite(ssw.originX) ? ssw.originX : this.activeBoss.x;
+              const oy = typeof ssw.originY === 'number' && Number.isFinite(ssw.originY) ? ssw.originY : this.activeBoss.y;
+              const maxR =
+                typeof ssw.maxRadius === 'number' && Number.isFinite(ssw.maxRadius) && ssw.maxRadius > 0
+                  ? ssw.maxRadius
+                  : 120;
+              const expSpd =
+                typeof ssw.expansionSpeed === 'number' && Number.isFinite(ssw.expansionSpeed) && ssw.expansionSpeed > 0
+                  ? ssw.expansionSpeed
+                  : 200;
+              const sw = this.bossAttackManager.spawnShockwave(ox, oy, maxR, expSpd);
+              if (!sw) break;
+              sw.currentRadius =
+                typeof ssw.currentRadius === 'number' && Number.isFinite(ssw.currentRadius) && ssw.currentRadius >= 0
+                  ? Math.min(maxR, ssw.currentRadius)
+                  : 0;
+              sw.damage = typeof ssw.damage === 'number' && Number.isFinite(ssw.damage) ? ssw.damage : 1;
+            }
+          }
+          if (Array.isArray(sb.bossTelegraphs)) {
+            this.bossAttackManager.telegraphPool.releaseAll();
+            for (let bti = 0; bti < sb.bossTelegraphs.length; bti++) {
+              const stg = sb.bossTelegraphs[bti];
+              if (!stg) continue;
+              const tr = typeof stg.row === 'number' && Number.isFinite(stg.row) ? Math.floor(stg.row) : 1;
+              const tc = typeof stg.col === 'number' && Number.isFinite(stg.col) ? Math.floor(stg.col) : 1;
+              const dur =
+                typeof stg.durationMs === 'number' && Number.isFinite(stg.durationMs) && stg.durationMs > 0
+                  ? stg.durationMs
+                  : 2000;
+              const rem =
+                typeof stg.timerMs === 'number' && Number.isFinite(stg.timerMs) && stg.timerMs > 0
+                  ? stg.timerMs
+                  : dur;
+              const tel = this.bossAttackManager.addTelegraphTile(tr, tc, dur);
+              if (!tel) break;
+              tel.timerMs = rem;
+              tel.tier = stg.tier === 3 || stg.tier === 2 ? stg.tier : 1;
+            }
           }
         }
         if (this.activeBoss instanceof QueenBeeBoss) {
@@ -3270,6 +3578,39 @@ export default class GameScene extends Phaser.Scene {
           this.activeBoss.gearShieldActive =
             this.activeBoss.phase >= 2 && this.activeBoss.bossState !== BossState.STUNNED;
           this.activeBoss.restoreMidAttackVisualsFromState();
+          if (Array.isArray(sb.titanGearProjectiles)) {
+            this.activeBoss.gearProjectilePool.releaseAll();
+            for (let gpi = 0; gpi < sb.titanGearProjectiles.length; gpi++) {
+              const sgp = sb.titanGearProjectiles[gpi];
+              if (!sgp) continue;
+              const gp = this.activeBoss.gearProjectilePool.acquire();
+              if (!gp) break;
+              gp.active = true;
+              gp.type = BossProjectileType.GEAR_SHARD;
+              gp.x = typeof sgp.x === 'number' && Number.isFinite(sgp.x) ? sgp.x : this.activeBoss.x;
+              gp.y = typeof sgp.y === 'number' && Number.isFinite(sgp.y) ? sgp.y : this.activeBoss.y;
+              gp.vx = typeof sgp.vx === 'number' && Number.isFinite(sgp.vx) ? sgp.vx : 0;
+              gp.vy = typeof sgp.vy === 'number' && Number.isFinite(sgp.vy) ? sgp.vy : 0;
+              gp.radius =
+                typeof sgp.radius === 'number' && Number.isFinite(sgp.radius) && sgp.radius > 0
+                  ? sgp.radius
+                  : 10;
+              gp.damage = typeof sgp.damage === 'number' && Number.isFinite(sgp.damage) ? sgp.damage : 1;
+              gp.maxDurationMs =
+                typeof sgp.maxDurationMs === 'number' &&
+                Number.isFinite(sgp.maxDurationMs) &&
+                sgp.maxDurationMs > 0
+                  ? sgp.maxDurationMs
+                  : 2200;
+              gp.timerMs =
+                typeof sgp.timerMs === 'number' && Number.isFinite(sgp.timerMs) && sgp.timerMs > 0
+                  ? sgp.timerMs
+                  : gp.maxDurationMs;
+              gp.homing = Boolean(sgp.homing);
+              gp.targetX = typeof sgp.targetX === 'number' && Number.isFinite(sgp.targetX) ? sgp.targetX : 0;
+              gp.targetY = typeof sgp.targetY === 'number' && Number.isFinite(sgp.targetY) ? sgp.targetY : 0;
+            }
+          }
         }
         if (this.activeBoss instanceof MutantFloraBoss) {
           this.activeBoss.isUnderground = Boolean(sb.isUnderground);
@@ -3562,6 +3903,89 @@ export default class GameScene extends Phaser.Scene {
                 }
               }
             }
+            let serializedBossProjectiles: SerializedBossProjectileState[] | undefined;
+            let serializedBossShockwaves: SerializedBossShockwaveState[] | undefined;
+            let serializedBossTelegraphs: SerializedBossTelegraphState[] | undefined;
+            if (this.bossAttackManager) {
+              if (this.bossAttackManager.projectilePool.activeCount > 0) {
+                serializedBossProjectiles = [];
+                for (let pi = 0; pi < this.bossAttackManager.projectilePool.activeCount; pi++) {
+                  const p = this.bossAttackManager.projectilePool.getActive(pi);
+                  if (p && p.active && p.timerMs > 0) {
+                    serializedBossProjectiles.push({
+                      type: p.type,
+                      x: p.x,
+                      y: p.y,
+                      vx: p.vx,
+                      vy: p.vy,
+                      radius: p.radius,
+                      damage: p.damage,
+                      timerMs: Math.round(p.timerMs),
+                      maxDurationMs: Math.round(p.maxDurationMs),
+                      ...(p.homing ? { homing: true, targetX: p.targetX, targetY: p.targetY } : {}),
+                    });
+                  }
+                }
+                if (serializedBossProjectiles.length === 0) serializedBossProjectiles = undefined;
+              }
+              if (this.bossAttackManager.shockwavePool.activeCount > 0) {
+                serializedBossShockwaves = [];
+                for (let si = 0; si < this.bossAttackManager.shockwavePool.activeCount; si++) {
+                  const sw = this.bossAttackManager.shockwavePool.getActive(si);
+                  if (sw && sw.active && sw.currentRadius < sw.maxRadius) {
+                    serializedBossShockwaves.push({
+                      originX: sw.originX,
+                      originY: sw.originY,
+                      currentRadius: sw.currentRadius,
+                      maxRadius: sw.maxRadius,
+                      expansionSpeed: sw.expansionSpeed,
+                      damage: sw.damage,
+                    });
+                  }
+                }
+                if (serializedBossShockwaves.length === 0) serializedBossShockwaves = undefined;
+              }
+              if (this.bossAttackManager.telegraphPool.activeCount > 0) {
+                serializedBossTelegraphs = [];
+                for (let ti = 0; ti < this.bossAttackManager.telegraphPool.activeCount; ti++) {
+                  const tel = this.bossAttackManager.telegraphPool.getActive(ti);
+                  if (tel && tel.active && tel.timerMs > 0) {
+                    serializedBossTelegraphs.push({
+                      row: tel.row,
+                      col: tel.col,
+                      tier: tel.tier,
+                      timerMs: Math.round(tel.timerMs),
+                      durationMs: Math.round(tel.durationMs),
+                    });
+                  }
+                }
+                if (serializedBossTelegraphs.length === 0) serializedBossTelegraphs = undefined;
+              }
+            }
+            let serializedTitanGears: SerializedBossProjectileState[] | undefined;
+            if (
+              this.activeBoss instanceof SteamToyTitanBoss &&
+              this.activeBoss.gearProjectilePool.activeCount > 0
+            ) {
+              serializedTitanGears = [];
+              for (let gpi = 0; gpi < this.activeBoss.gearProjectilePool.activeCount; gpi++) {
+                const gp = this.activeBoss.gearProjectilePool.getActive(gpi);
+                if (gp && gp.active && gp.timerMs > 0) {
+                  serializedTitanGears.push({
+                    type: gp.type,
+                    x: gp.x,
+                    y: gp.y,
+                    vx: gp.vx,
+                    vy: gp.vy,
+                    radius: gp.radius,
+                    damage: gp.damage,
+                    timerMs: Math.round(gp.timerMs),
+                    maxDurationMs: Math.round(gp.maxDurationMs),
+                  });
+                }
+              }
+              if (serializedTitanGears.length === 0) serializedTitanGears = undefined;
+            }
             return {
               bossId: this.activeBoss.config.id,
               x: this.activeBoss.x,
@@ -3572,9 +3996,23 @@ export default class GameScene extends Phaser.Scene {
               phase: this.activeBoss.phase,
               enrageGauge: this.activeBoss.enrageGauge,
               bossRushIndex: this.currentBossIndex,
+              currentSpeed: this.activeBoss.currentSpeed,
+              ...(this.activeBoss.stateTimerMs > 0
+                ? { stateTimerMs: Math.round(this.activeBoss.stateTimerMs) }
+                : {}),
+              ...(this.activeBoss.iFrameTimerMs > 0
+                ? { iFrameTimerMs: Math.round(this.activeBoss.iFrameTimerMs) }
+                : {}),
+              ...(this.activeBoss.stunRecoveryImmunityTimerMs > 0
+                ? { stunRecoveryImmunityTimerMs: Math.round(this.activeBoss.stunRecoveryImmunityTimerMs) }
+                : {}),
               ...(this.activeBoss.stunTimerMs > 0
                 ? { stunTimerMs: Math.round(this.activeBoss.stunTimerMs) }
                 : {}),
+              ...(serializedBossProjectiles ? { bossProjectiles: serializedBossProjectiles } : {}),
+              ...(serializedBossShockwaves ? { bossShockwaves: serializedBossShockwaves } : {}),
+              ...(serializedBossTelegraphs ? { bossTelegraphs: serializedBossTelegraphs } : {}),
+              ...(serializedTitanGears ? { titanGearProjectiles: serializedTitanGears } : {}),
               ...(this.activeBoss instanceof QueenBeeBoss
                 ? {
                     activeShieldCount: this.activeBoss.activeShieldCount,
@@ -4107,6 +4545,7 @@ export default class GameScene extends Phaser.Scene {
     // Clear entity physics groups BEFORE destroying object pools so drop shadows & AO shadows release cleanly
     this.releaseAllItemShadows();
     this.releaseAllActiveBombResources();
+    this.releaseAllActiveExplosions();
     this.releaseGroupAoShadows(this.blocks);
     this.releaseGroupAoShadows(this.walls);
     this.enemies?.clear(true, true);
@@ -4272,6 +4711,8 @@ export default class GameScene extends Phaser.Scene {
     this.releaseGroupAoShadows(this.walls);
     this.releaseAllItemShadows();
     this.releaseAllActiveBombResources();
+    this.releaseAllActiveExplosions();
+    this.abortPendingTransientEffects();
     this.enemies?.clear(true, true);
     this.neutrals?.clear(true, true);
     this.allies?.clear(true, true);
@@ -7932,12 +8373,11 @@ export default class GameScene extends Phaser.Scene {
             if (absorbed && absorbed.active) {
               const absOwner = (absorbed.getData?.('owner') as string | undefined) || 'player';
               const absGhost = Boolean(absorbed.getData?.('isGhostBomb'));
+              const absEnemy = absorbed.getData?.('enemy') as (BaseEntity | BomberEnemy) | undefined;
+              const absAlly = absorbed.getData?.('ally') as MiniBomberAlly | undefined;
               this.resetPooledBombState(absorbed);
               this.safeDisableSpriteBody(absorbed);
-              if (absOwner === 'player' && !absGhost) {
-                this.activeBombs = Math.max(0, this.activeBombs - 1);
-                this.emitStatsUpdate();
-              }
+              this.releaseBombOwnerCapacity(absOwner, absGhost, absEnemy, absAlly, true);
             }
           }
           this.gravityHazardAudio?.playCosmicFusionSuperBomb();
@@ -10867,31 +11307,13 @@ export default class GameScene extends Phaser.Scene {
     }
 
     const isGhostBomb = Boolean(bomb.getData('isGhostBomb'));
+    const enemyOwnerRef = bomb.getData('enemy') as (BaseEntity | BomberEnemy) | undefined;
+    const allyOwnerRef = bomb.getData('ally') as MiniBomberAlly | undefined;
+    bomb.setData('enemy', undefined);
+    bomb.setData('ally', undefined);
 
     // Isolated capacity management (ghost bombs do not consume regular bomb slots)
-    if (owner === 'player' && !isGhostBomb) {
-      this.activeBombs = Math.max(0, this.activeBombs - 1);
-      this.emitStatsUpdate();
-    } else if (owner === 'enemy') {
-      const enemy = bomb.getData('enemy') as (BaseEntity | BomberEnemy) | undefined;
-      bomb.setData('enemy', undefined);
-      if (enemy && 'onBombExploded' in enemy && typeof enemy.onBombExploded === 'function') {
-        enemy.onBombExploded();
-      } else if (enemy && typeof (enemy as { activeBombs?: number }).activeBombs === 'number') {
-        (enemy as { activeBombs: number }).activeBombs = Math.max(
-          0,
-          (enemy as { activeBombs: number }).activeBombs - 1
-        );
-      }
-    } else if (owner === 'ally') {
-      const ally = bomb.getData('ally') as MiniBomberAlly | undefined;
-      bomb.setData('ally', undefined);
-      if (ally && 'onBombExploded' in ally && typeof ally.onBombExploded === 'function') {
-        ally.onBombExploded();
-      } else if (ally && typeof ally.activeBombs === 'number') {
-        ally.activeBombs = Math.max(0, ally.activeBombs - 1);
-      }
-    }
+    this.releaseBombOwnerCapacity(owner, isGhostBomb, enemyOwnerRef, allyOwnerRef, true);
 
     // Chain Reaction Perk Bonus (+25%/+50% chain combo score & +5%/+10% ultimate charge per chained bomb)
     if (owner === 'player' && isChainDetonated && this.appliedPerkBonuses) {
@@ -11457,14 +11879,19 @@ export default class GameScene extends Phaser.Scene {
                 .setScale(1.0)
                 .setDepth(RENDER_DEPTH.EXPLOSIONS);
               let outerReleased = false;
+              let unregisterOuter: (() => void) | undefined;
               const releaseOuter = () => {
                 if (outerReleased) return;
                 outerReleased = true;
+                unregisterOuter?.();
+                unregisterOuter = undefined;
+                this.tweens?.killTweensOf?.(outerRing);
                 outerRing.setStrokeStyle(0, 0, 0);
                 if (this.circlePool === cPool) {
                   cPool.release(outerRing);
                 }
               };
+              unregisterOuter = this.registerTransientVfxCleanup?.(releaseOuter);
               this.tweens.add({
                 targets: outerRing,
                 scale: 0.2,
@@ -11541,10 +11968,13 @@ export default class GameScene extends Phaser.Scene {
             validTileCount++;
           }
         }
-        if (validTileCount > 0 && this.time?.delayedCall) {
+        if (validTileCount > 0) {
           const strikeDamage = orbitalProc.damage;
           const strikeBombId = this.allocBombId('orbital');
-          this.time.delayedCall(orbitalProc.delayMs, () => {
+          const scheduleOrbital = this.scheduleTransientCall
+            ? (ms: number, cb: () => void) => this.scheduleTransientCall(ms, cb)
+            : (ms: number, cb: () => void) => this.time?.delayedCall?.(ms, cb);
+          scheduleOrbital(orbitalProc.delayMs, () => {
             if (this.isGameOver || (this.scene && typeof this.scene.isActive === 'function' && !this.scene.isActive())) {
               return;
             }
@@ -11621,27 +12051,43 @@ export default class GameScene extends Phaser.Scene {
       shockwave.setAlpha?.(1);
       shockwave.setDepth(RENDER_DEPTH.SHOCKWAVES);
       let shockwaveReleased = false;
+      let shockwaveTween: Phaser.Tweens.Tween | undefined;
+      let unregisterShockwave: (() => void) | undefined;
       const releaseShockwave = () => {
         if (shockwaveReleased) return;
         shockwaveReleased = true;
+        unregisterShockwave?.();
+        unregisterShockwave = undefined;
+        if (shockwaveTween) {
+          const tw = shockwaveTween;
+          shockwaveTween = undefined;
+          tw.stop?.();
+        }
         if (this.graphicsPool === shockwavePoolRef) {
           shockwavePoolRef?.release(shockwave);
         }
       };
-      this.tweens.addCounter({
+      unregisterShockwave = this.registerTransientVfxCleanup?.(releaseShockwave);
+      shockwaveTween = this.tweens.addCounter({
         from: 0,
         to: 1,
         duration: 220,
         ease: 'Quad.easeOut',
         onUpdate: (tween) => {
-          if (!shockwave.active) return;
+          if (shockwaveReleased || !shockwave.active) return;
           const t = tween.getValue() ?? 0;
           shockwave.clear();
           shockwave.lineStyle(3 * (1 - t) + 0.5, 0xffe066, 0.85 * (1 - t));
           shockwave.strokeCircle(centerX, centerY, 8 + t * (TILE_SIZE * 1.3));
         },
-        onComplete: releaseShockwave,
-        onStop: releaseShockwave,
+        onComplete: () => {
+          shockwaveTween = undefined;
+          releaseShockwave();
+        },
+        onStop: () => {
+          shockwaveTween = undefined;
+          releaseShockwave();
+        },
       });
     }
 
@@ -12059,12 +12505,18 @@ export default class GameScene extends Phaser.Scene {
               .setScale(1);
             frag.setDepth(RENDER_DEPTH.DEBRIS_PARTICLES);
             let fragReleased = false;
+            let unregisterFrag: (() => void) | undefined;
             const releaseFrag = () => {
-              if (!fragReleased && this.rectPool === rectPoolRef) {
-                fragReleased = true;
+              if (fragReleased) return;
+              fragReleased = true;
+              unregisterFrag?.();
+              unregisterFrag = undefined;
+              this.tweens?.killTweensOf?.(frag);
+              if (this.rectPool === rectPoolRef) {
                 rectPoolRef?.release(frag);
               }
             };
+            unregisterFrag = this.registerTransientVfxCleanup?.(releaseFrag);
             this.tweens.add({
               targets: frag,
               x: frag.x + off[2],
@@ -12135,12 +12587,18 @@ export default class GameScene extends Phaser.Scene {
           .setRadius(4).setFillStyle(0x38bdf8, 0.9).setAlpha(0.9).setScale(1);
         spark.setDepth(RENDER_DEPTH.DEBRIS_PARTICLES);
         let sparkReleased = false;
+        let unregisterShieldSpark: (() => void) | undefined;
         const releaseSpark = () => {
-          if (!sparkReleased && this.circlePool === shieldCirclePool) {
-            sparkReleased = true;
+          if (sparkReleased) return;
+          sparkReleased = true;
+          unregisterShieldSpark?.();
+          unregisterShieldSpark = undefined;
+          this.tweens?.killTweensOf?.(spark);
+          if (this.circlePool === shieldCirclePool) {
             shieldCirclePool?.release(spark);
           }
         };
+        unregisterShieldSpark = this.registerTransientVfxCleanup?.(releaseSpark);
         this.tweens.add({
           targets: spark,
           x: this.player.x + Math.cos(angle) * 25,
@@ -12233,12 +12691,18 @@ export default class GameScene extends Phaser.Scene {
           .setRadius(5).setFillStyle(0xfbbf24, 0.95).setAlpha(0.95).setScale(1);
         spark.setDepth(RENDER_DEPTH.DEBRIS_PARTICLES);
         let sparkReleased = false;
+        let unregisterSwSpark: (() => void) | undefined;
         const releaseSpark = () => {
-          if (!sparkReleased && this.circlePool === secondWindCirclePool) {
-            sparkReleased = true;
+          if (sparkReleased) return;
+          sparkReleased = true;
+          unregisterSwSpark?.();
+          unregisterSwSpark = undefined;
+          this.tweens?.killTweensOf?.(spark);
+          if (this.circlePool === secondWindCirclePool) {
             secondWindCirclePool?.release(spark);
           }
         };
+        unregisterSwSpark = this.registerTransientVfxCleanup?.(releaseSpark);
         this.tweens.add({
           targets: spark,
           x: this.player.x + Math.cos(angle) * 35,
@@ -12475,12 +12939,13 @@ export default class GameScene extends Phaser.Scene {
       const targetY = targetR * TILE_SIZE + TILE_SIZE / 2;
       const delay = idx * 75;
 
-      this.time.delayedCall(delay, () => {
-        if (this.isGameOver || !this.map) return;
+      const expectedGen = this.runGenerationId;
+      this.scheduleTransientCall(delay, () => {
+        if (this.isGameOver || !this.map || this.runGenerationId !== expectedGen) return;
         renderMeteorReticle(this, targetX, targetY, skill.warningMs ?? 600, () => {
-          if (this.isGameOver || !this.map) return;
+          if (this.isGameOver || !this.map || this.runGenerationId !== expectedGen) return;
           renderMeteorStreak(this, targetX, targetY, () => {
-            if (this.isGameOver || !this.map) return;
+            if (this.isGameOver || !this.map || this.runGenerationId !== expectedGen) return;
             webAudioSynth.playSubBassBoom(0.45, 65, 20);
             renderScorchDecal(this, targetX, targetY, skill.scorchDecalMs ?? 2000);
             this.cameraTrauma.addTrauma(skill.traumaPerImpact ?? 0.35);
@@ -12500,7 +12965,7 @@ export default class GameScene extends Phaser.Scene {
                     meteorCastHitBoss = true;
                   }
                   if (this.map[tr]?.[tc] === TILE_BLOCK) {
-                    this.destroyedBlocksThisTick.add(`${tr},${tc}`);
+                    this.destroyedBlocksThisTick.add(TILE_KEY_LUT[tr * COLS + tc]);
                     this.destroyBlock(tr, tc);
                   }
 
@@ -12553,8 +13018,14 @@ export default class GameScene extends Phaser.Scene {
     this.player.setScale(0.75);
     webAudioSynth.playSuperNovaShockwave();
 
-    this.time.delayedCall(skill.hitStopMs ?? 60, () => {
-      if (!this.isGameOver && this.physics?.world) {
+    let hitStopCleaned = false;
+    let unregisterHitStop: (() => void) | undefined;
+    const restoreSuperNovaHitStop = () => {
+      if (hitStopCleaned) return;
+      hitStopCleaned = true;
+      unregisterHitStop?.();
+      unregisterHitStop = undefined;
+      if (!this.isGameOver && this.physics?.world?.isPaused) {
         this.physics.world.resume();
       }
       if (this.player && this.player.active) {
@@ -12564,10 +13035,13 @@ export default class GameScene extends Phaser.Scene {
         this.player.alpha = restoredAlpha;
         this.player.setAlpha?.(restoredAlpha);
       }
-    });
+    };
+    unregisterHitStop = this.registerTransientVfxCleanup?.(restoreSuperNovaHitStop);
+
+    this.scheduleTransientCall(skill.hitStopMs ?? 60, restoreSuperNovaHitStop);
 
     // 2. Concentric wavefront detonation
-    this.time.delayedCall(skill.implosionMs ?? 300, () => {
+    this.scheduleTransientCall(skill.implosionMs ?? 300, () => {
       if (this.isGameOver || !this.player || !this.player.active || !this.map) return;
       this.cameras.main.flash(120, 255, 255, 240);
       this.cameraTrauma.addTrauma(skill.trauma ?? 1.0);
@@ -12584,7 +13058,7 @@ export default class GameScene extends Phaser.Scene {
           const dist = Math.abs(r - pRow) + Math.abs(c - pCol);
           if (dist <= maxRadius) {
             const delay = dist * waveDelay;
-            this.time.delayedCall(delay, () => {
+            this.scheduleTransientCall(delay, () => {
               if (this.isGameOver || !this.map?.[r]) return;
               this.applyBlastTileHazardImpacts(r, c);
               if (this.crisisManager?.getActiveCrisis()) {
@@ -12594,7 +13068,7 @@ export default class GameScene extends Phaser.Scene {
                 superNovaCastHitBoss = true;
               }
               if (this.map[r][c] === TILE_BLOCK) {
-                this.destroyedBlocksThisTick.add(`${r},${c}`);
+                this.destroyedBlocksThisTick.add(TILE_KEY_LUT[r * COLS + c]);
                 this.destroyBlock(r, c);
               }
 
@@ -12663,7 +13137,7 @@ export default class GameScene extends Phaser.Scene {
     this.setActiveBombsFrozen(true);
 
     for (let ti = 0; ti < GameScene.CHRONO_TICK_DELAYS_MS.length; ti++) {
-      this.time.delayedCall(GameScene.CHRONO_TICK_DELAYS_MS[ti], () => {
+      this.scheduleTransientCall(GameScene.CHRONO_TICK_DELAYS_MS[ti], () => {
         if (!this.isGameOver && this.isUltimateChronoFrozen) {
           webAudioSynth.playChronoTick();
         }
@@ -12717,13 +13191,21 @@ export default class GameScene extends Phaser.Scene {
 
         const warhead = barrageCirclePool ? barrageCirclePool.acquire() : null;
         let warheadReleased = false;
+        let unregisterWarhead: (() => void) | undefined;
         const releaseWarhead = () => {
-          if (!warheadReleased && warhead && this.circlePool === barrageCirclePool) {
-            warheadReleased = true;
-            barrageCirclePool?.release(warhead);
+          if (warheadReleased) return;
+          warheadReleased = true;
+          unregisterWarhead?.();
+          unregisterWarhead = undefined;
+          if (warhead) {
+            this.tweens?.killTweensOf?.(warhead);
+            if (this.circlePool === barrageCirclePool) {
+              barrageCirclePool?.release(warhead);
+            }
           }
         };
         if (warhead) {
+          unregisterWarhead = this.registerTransientVfxCleanup?.(releaseWarhead);
           warhead.setStrokeStyle?.(0, 0, 0);
           warhead.setActive(true).setVisible(true).setPosition(targetX, targetY)
             .setRadius(14).setFillStyle(0xd90429, 0.9).setAlpha(0.9).setScale(1);
@@ -12739,7 +13221,7 @@ export default class GameScene extends Phaser.Scene {
           });
         }
 
-        this.time.delayedCall(fuseTime, () => {
+        this.scheduleTransientCall(fuseTime, () => {
           releaseWarhead();
           if (this.isGameOver || !this.map?.[r]) {
             return;
@@ -12755,7 +13237,7 @@ export default class GameScene extends Phaser.Scene {
           }
 
           if (this.map[r][c] === TILE_BLOCK) {
-            this.destroyedBlocksThisTick.add(`${r},${c}`);
+            this.destroyedBlocksThisTick.add(TILE_KEY_LUT[r * COLS + c]);
             this.destroyBlock(r, c);
           }
 
@@ -12796,7 +13278,7 @@ export default class GameScene extends Phaser.Scene {
 
           const exp = this.createExplosionSprite(targetX, targetY, 'player');
           if (exp) {
-            const cleanupTimer = this.time.delayedCall(280, () => {
+            const cleanupTimer = this.scheduleTransientCall(280, () => {
               exp.setData?.('expCleanupTimer', undefined);
               if (exp.active) { this.safeDisableSpriteBody(exp); }
             });
@@ -12934,13 +13416,19 @@ export default class GameScene extends Phaser.Scene {
         decoy.setTint(0x22d3ee);
         decoy.setDepth(RENDER_DEPTH.ENTITY_Y_BASE + decoyOriginY * RENDER_DEPTH.ENTITY_Y_SCALE);
         let decoyReleased = false;
+        let unregisterDecoy: (() => void) | undefined;
         const releaseDecoy = () => {
-          if (!decoyReleased && this.spritePool === decoySpritePool) {
-            decoyReleased = true;
+          if (decoyReleased) return;
+          decoyReleased = true;
+          unregisterDecoy?.();
+          unregisterDecoy = undefined;
+          this.tweens?.killTweensOf?.(decoy);
+          if (this.spritePool === decoySpritePool) {
             decoySpritePool?.release(decoy);
           }
         };
         if (this.tweens?.add) {
+          unregisterDecoy = this.registerTransientVfxCleanup?.(releaseDecoy);
           this.tweens.add({
             targets: decoy,
             alpha: 0,
@@ -12988,7 +13476,7 @@ export default class GameScene extends Phaser.Scene {
     // 3 Ghost afterimages
     const dashSpritePool = this.spritePool;
     for (let i = 0; i < 3; i++) {
-      this.time.delayedCall(i * 40, () => {
+      this.scheduleTransientCall(i * 40, () => {
         if (!this.player || !this.player.active) return;
         const ghost = dashSpritePool ? dashSpritePool.acquire() : null;
         if (!ghost) return;
@@ -13003,12 +13491,18 @@ export default class GameScene extends Phaser.Scene {
         const pDepth = RENDER_DEPTH.ENTITY_Y_BASE + this.player.y * RENDER_DEPTH.ENTITY_Y_SCALE;
         ghost.setDepth(pDepth + RENDER_DEPTH.OFFSET_SHADOW);
         let ghostReleased = false;
+        let unregisterGhost: (() => void) | undefined;
         const releaseGhost = () => {
-          if (!ghostReleased && this.spritePool === dashSpritePool) {
-            ghostReleased = true;
+          if (ghostReleased) return;
+          ghostReleased = true;
+          unregisterGhost?.();
+          unregisterGhost = undefined;
+          this.tweens?.killTweensOf?.(ghost);
+          if (this.spritePool === dashSpritePool) {
             dashSpritePool?.release(ghost);
           }
         };
+        unregisterGhost = this.registerTransientVfxCleanup?.(releaseGhost);
         this.tweens.add({
           targets: ghost,
           alpha: 0,
@@ -13020,7 +13514,7 @@ export default class GameScene extends Phaser.Scene {
       });
     }
 
-    this.time.delayedCall(DASH_DURATION_MS, () => {
+    this.scheduleTransientCall(DASH_DURATION_MS, () => {
       this.isDashing = false;
       this.dashElapsedMs = 0;
       if (this.time.now >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
@@ -13539,14 +14033,19 @@ export default class GameScene extends Phaser.Scene {
       spark.setActive(true).setVisible(true).setPosition(x, y).setRadius(3).setFillStyle(colorNum, 1).setAlpha(1).setScale(1);
       spark.setDepth(RENDER_DEPTH.DEBRIS_PARTICLES);
       let sparkReleased = false;
+      let unregisterSpark: (() => void) | undefined;
       const releaseSpark = () => {
         if (sparkReleased) return;
         sparkReleased = true;
+        unregisterSpark?.();
+        unregisterSpark = undefined;
+        this.tweens?.killTweensOf?.(spark);
         if (this.circlePool === cPool) {
           cPool.release(spark);
         }
       };
       if (this.tweens?.add) {
+        unregisterSpark = this.registerTransientVfxCleanup?.(releaseSpark);
         this.tweens.add({
           targets: spark,
           x: x + Math.cos(angle) * 18,

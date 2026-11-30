@@ -3112,3 +3112,24 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - 전체 테스트 스위트: **2,436 / 2,436 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1135ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
 
+
+### 54) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): 공격형 궁극기(`NUCLEAR_BARRAGE`·`METEOR_STRIKE`·`SUPER_NOVA`)·궤도 타격(`ORBITAL_TARGETING_CORE`)·대시·폭발 진행 중 세이브 복원 및 모드 전환 Zero-Leak 정리, `GravityHazard` 코스믹 퓨전 적/아군 폭탄 슬롯 반환 일원화, 플레이어 은신(`CLOAK`) 중 복원된 `BomberEnemy`/`ChaserEnemy` 안전 회피 복구 및 보스 투사체·충격파·예고 타일·기어 파편 오브젝트 풀 무손실 세이브 복원 완결 (Daily Auto-Maintenance: 2026-12-01 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **진행 중 공격형 궁극기·궤도 랜스·대시·폭발의 세이브 복원 및 모드 전환 시 무누수(Zero-Leak) 취소 아키텍처 (`ultimate_skills.ts`, `GameScene.ts`)**:
+       - 세대 카운터(`runGenerationId`) 기반 `scheduleTransientCall()`, 프로토타입 호환 `registerTransientVfxCleanup()`, `abortPendingTransientEffects()`, `releaseAllActiveExplosions()`를 도입하고 `onResumeRunState()`·`onModeChanged()`·`create()`·`shutdown()`에 연결하여 `NUCLEAR_BARRAGE`(16개 `circlePool` 탄두), `METEOR_STRIKE`(`graphicsPool` 조준원·그을음 데칼, `circlePool` 유성 궤적·잔불), `SUPER_NOVA`(60ms 물리 월드 정지 즉시 해제 및 `graphicsPool` 파동 반납), `ORBITAL_TARGETING_CORE` 지연 타격, `performDash()` 환영·디코이(`spritePool`), 폭발 충격파 링(`graphicsPool`) 및 활성 `explosions` 스프라이트가 복원된 아레나에 유령 폭발이나 오브젝트 풀 누수를 남기지 않도록 원천 차단.
+       - `executeMeteorStrike()`, `executeSuperNova()`, `executeNuclearBarrage()` 내 잔여 템플릿 문자열 할당(`` `${r},${c}` ``)을 사전 계산된 `TILE_KEY_LUT[r * COLS + c]` 조회로 교체하여 완전한 Zero-GC 경로 확립.
+       - `onResumeRunState()`에서 대시·입력 버퍼·포털 쿨다운·디코이 어그로 타겟 초기화 및 `PHASE_JITTER` 버프와 `phaseJitterRemaining` 잔여 시간 동기화를 보강.
+    2. **`GravityHazard` 코스믹 퓨전 및 부분 복원 시 적·아군 폭탄 용량 슬롯 반환 일원화 (`GameScene.ts`)**:
+       - `releaseBombOwnerCapacity()` 헬퍼를 신설하여 `disarmActiveBomb()`, `explodeBomb()`, `GravityHazard.evaluateBombFusion()`(코스믹 슈퍼폭탄 합체 시 흡수된 폭탄), `releaseAllActiveBombResources(notifyOwners)` 전반의 폭탄 슬롯 반환을 통일함으로써 `BomberEnemy`·`ChaserEnemy`·`MiniBomberAlly` 폭탄이 특이점 코어에 흡수되거나 부분 복원으로 제거될 때 `activeBombs === 1` 영구 잠금에 빠지던 결함을 해결.
+    3. **플레이어 은신(`CLOAK`) 상태에서 이어하기 시 `BomberEnemy`·`ChaserEnemy` 폭탄 회피 정지 결함 해결 (`EnemyEntities.ts`, `GameScene.ts`)**:
+       - `ChaserEnemy` 및 `BomberEnemy`에 사전 할당 스크래치 버퍼(`sharedEnemyPosScratch`, `sharedTempPathScratch`, `copyCoordPathInPlace`) 기반 Zero-GC `resumeBombEvasion()`을 추가하고, `onResumeRunState()`에서 폭탄 재바인딩 직후 `EVADING` 상태였거나 활성 폭탄을 보유한 적군의 탈출 경로를 즉시 재계산하여 플레이어 `CLOAK`(`player === null`) 중에도 복원 즉시 안전 타일로 이탈하도록 수리.
+    4. **보스 교전 도중 내부 타이머·이동속도 및 `BossAttackManager`·`SteamToyTitanBoss` 오브젝트 풀 무손실 직렬화·복원 (`PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `SerializedBossState`에 `currentSpeed`, `stateTimerMs`, `iFrameTimerMs`, `stunRecoveryImmunityTimerMs`, `bossProjectiles`(유도 `CANDY_STINGER`, `POLLEN_POD`, `GATLING_SEED` 등), `bossShockwaves`, `bossTelegraphs`, `titanGearProjectiles`(`SteamToyTitanBoss` 반사 `GEAR_SHARD`)를 추가하여 페이즈 전환(`INTERMISSION`) 타이머 리셋, 분노·2페이즈 속도 초기화, 활성 보스 탄막·충격파·예고 타일 증발 없는 완전 무손실 세이브 이어하기를 완성.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle54_zerogc_ultimate_teardown_fusion_boss_pools.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 보스 탄막·충격파·궁극기·대시·주기적 세이브 복원 혼합 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,441 / 2,441 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1576ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+

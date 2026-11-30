@@ -229,6 +229,33 @@ export class ChaserEnemy extends BaseEntity {
     }
   }
 
+  public resumeBombEvasion(
+    map: number[][],
+    bombTiles: Set<string> | Uint8Array | FlatHazardMask,
+    bombPower: number = this.bombPower
+  ): boolean {
+    const er = Math.floor(this.y / TILE_SIZE);
+    const ec = Math.floor(this.x / TILE_SIZE);
+    sharedEnemyPosScratch.r = er;
+    sharedEnemyPosScratch.c = ec;
+    const safeEscape = getSafeBombEscapePath(
+      sharedEnemyPosScratch,
+      bombPower,
+      map,
+      bombTiles,
+      8,
+      undefined,
+      sharedTempPathScratch
+    );
+    if (safeEscape && safeEscape.length > 0) {
+      this.escapePath = copyCoordPathInPlace(this.escapePath, safeEscape);
+      this.changeState(EnemyState.EVADING);
+      return true;
+    }
+    this.escapePath = clearPathInPlace(this.escapePath);
+    return false;
+  }
+
   public updateAI(
     delta: number,
     currentTime: number,
@@ -709,6 +736,33 @@ export class BomberEnemy extends BaseEntity {
       this.escapePath = clearPathInPlace(this.escapePath);
       this.changeState(this.hp === 1 ? EnemyState.ENRAGED : EnemyState.HUNTING);
     }
+  }
+
+  public resumeBombEvasion(
+    map: number[][],
+    bombTiles: Set<string> | Uint8Array | FlatHazardMask,
+    bombPower: number = this.bombPower
+  ): boolean {
+    const er = Math.floor(this.y / TILE_SIZE);
+    const ec = Math.floor(this.x / TILE_SIZE);
+    sharedEnemyPosScratch.r = er;
+    sharedEnemyPosScratch.c = ec;
+    const safeEscape = getSafeBombEscapePath(
+      sharedEnemyPosScratch,
+      bombPower,
+      map,
+      bombTiles,
+      8,
+      undefined,
+      sharedTempPathScratch
+    );
+    if (safeEscape && safeEscape.length > 0) {
+      this.escapePath = copyCoordPathInPlace(this.escapePath, safeEscape);
+      this.changeState(EnemyState.EVADING);
+      return true;
+    }
+    this.escapePath = clearPathInPlace(this.escapePath);
+    return false;
   }
 
   public override takeDamage(amount: number, sourceBombOwner?: string, currentTime: number = 0): boolean {

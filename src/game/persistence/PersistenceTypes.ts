@@ -110,6 +110,38 @@ export interface SerializedFloraRootState {
   isTelegraph: boolean;
 }
 
+export interface SerializedBossProjectileState {
+  type: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  timerMs: number;
+  maxDurationMs: number;
+  homing?: boolean;
+  targetX?: number;
+  targetY?: number;
+}
+
+export interface SerializedBossShockwaveState {
+  originX: number;
+  originY: number;
+  currentRadius: number;
+  maxRadius: number;
+  expansionSpeed: number;
+  damage: number;
+}
+
+export interface SerializedBossTelegraphState {
+  row: number;
+  col: number;
+  tier: 1 | 2 | 3;
+  timerMs: number;
+  durationMs: number;
+}
+
 export interface SerializedBossState {
   bossId: string;
   x: number;
@@ -120,6 +152,10 @@ export interface SerializedBossState {
   phase: number;
   enrageGauge: number;
   bossRushIndex?: number;
+  currentSpeed?: number;
+  stateTimerMs?: number;
+  iFrameTimerMs?: number;
+  stunRecoveryImmunityTimerMs?: number;
   activeShieldCount?: number;
   stunTimerMs?: number;
   isSquashedPancake?: boolean;
@@ -129,6 +165,10 @@ export interface SerializedBossState {
   isUnderground?: boolean;
   undergroundTimerMs?: number;
   activeRoots?: SerializedFloraRootState[];
+  bossProjectiles?: SerializedBossProjectileState[];
+  bossShockwaves?: SerializedBossShockwaveState[];
+  bossTelegraphs?: SerializedBossTelegraphState[];
+  titanGearProjectiles?: SerializedBossProjectileState[];
   isDashing?: boolean;
   isReving?: boolean;
   revWindupTimerMs?: number;
