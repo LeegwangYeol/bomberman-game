@@ -34,6 +34,7 @@ export interface SerializedBoard {
   cols: number;
   mapRLE: string; // Run-Length Encoded 2D tile matrix
   map?: number[][];
+  gildedChests?: Array<{ row: number; col: number }>;
   conveyors?: Array<{ x: number; y: number; direction: 'up' | 'down' | 'left' | 'right' }>;
   portals?: {
     portalA: { x: number; y: number };
@@ -89,6 +90,13 @@ export interface SerializedEntity {
   hp: number;
   maxHp: number;
   aiState: string;
+  invulnerableRemainingMs?: number;
+  stunRemainingMs?: number;
+  speedMultiplier?: number;
+  slowRemainingMs?: number;
+  bombCooldownMs?: number;
+  tradeCooldownMs?: number;
+  materializeRemainingMs?: number;
 }
 
 export interface SerializedItem {

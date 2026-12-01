@@ -3133,3 +3133,22 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1576ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
 
 
+### 55) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): 엔티티 사망 파편·아군 드론 탄환/도발 링·아이템 보호 광륜/그림자·플로팅 텍스트·쉴드 링(`circlePool`·`floatingTextPool`·`shadowPool`·`graphicsPool`) 전환/복원 Zero-Leak 정리, 히트스톱·보스 폭탄 ID 지연 타이머 세대 가드, 황금 보물상자(`gildedChests`) 체크섬 영속화 및 RAF 클럭 점프 안전 엔티티 상태이상·`MiniBomberAlly` 폭탄 회피 복원 완결 (Daily Auto-Maintenance: 2026-12-02 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **엔티티·아이템·플로팅 텍스트·쉴드 일시적 풀링 VFX의 세이브 복원 및 모드 전환 Zero-Leak 회수 (`BaseEntity.ts`, `AllyEntities.ts`, `GameScene.ts`)**:
+       - `ISceneShadowPool`에 `registerTransientVfxCleanup`을 확장하고 `BaseEntity.die()`의 6방향 사망 스파크(`circlePool`), `PetDroneAlly` 플라즈마 탄환(`circlePool`), `ShieldGuardAlly` 도발 파동 링(`circlePool`) 트윈 도중 `onResumeRunState()`·`onModeChanged()`·`shutdown()` 발생 시 `killTweensOf(...)` 후 즉시 풀로 반환되도록 연결.
+       - `releaseItemAuxVisuals(item)`를 도입해 아이템 획득·폭발 소멸·`LavaCrisis` 용암 소각·전체 정리 시 `shadowPool` 그림자와 600ms 생성 보호 광륜(`circlePool`)을 동시 회수하고, 보호 시간이 이미 만료된 복원 아이템에는 불필요한 광륜 할당을 생략. 또한 `spawnFloatingText()`(`floatingTextPool`)의 전환 시 회수, `floatingTextManager` 스로틀 큐 초기화, `onResumeRunState()` 진입 시 기존 플레이어 `shieldVisual`(`graphicsPool`) 선행 반납을 적용하여 8대 씬 오브젝트 풀 누수를 `0`건으로 봉쇄.
+       - `triggerHitStop()` 및 `recordBossHitBombId()` 지연 타이머를 세대 카운터(`runGenerationId`) 기반 `scheduleTransientCall()`로 일원화하여 복원된 새 세션에 이전 타이머 콜백이 침범하지 않도록 방어.
+    2. **황금 보물상자(`gildedChests`) 체크섬 보드 직렬화 및 Zero-GC 복원 (`PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `SerializedBoard`에 `gildedChests?: Array<{ row: number; col: number }>`를 추가하고 사전 할당된 `scratchGildedChestMask: Uint8Array`로 복원 시 황금 `SOFT_BLOCK` 틴트(`0xfbbf24`), 확정 아이템 드롭, `+75` 보너스 점수를 힙 할당 없이 무손실 유지하며 위변조 시 체크섬 검증으로 즉시 거부.
+    3. **RAF 클럭 원점 점프 안전 엔티티 전투 상태 복원 및 `MiniBomberAlly` 폭탄 회피 복구 (`PersistenceTypes.ts`, `BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `GameScene.ts`)**:
+       - `SerializedEntity`에 `invulnerableRemainingMs`, `stunRemainingMs`, `speedMultiplier`, `slowRemainingMs`, `bombCooldownMs`, `tradeCooldownMs`, `materializeRemainingMs`를 확장하고, 복원 직후 첫 `updateEntity()` / `GhostEnemy.updateAI()` 틱의 실제 Phaser 타임스탬프 기준으로 만료 시각을 재보정(`_pendingStunDurationMs`, `_pendingSlowDurationMs`, `_pendingMaterializeDurationMs`)하여 새로고침 후 RAF 클럭 원점이 크게 달라져도 기절·둔화·실체화 지속시간이 조기 만료되거나 영구 고착되지 않도록 해결.
+       - 사전 할당 스크래치 마스크·배열(`sharedMiniBomberBlastMask`, `sharedMiniBomberSimBombsMask`, `sharedAllyPosScratch`, `sharedAllyTempEscapeScratch`, `copyCoordPathInPlace`) 기반 `MiniBomberAlly.resumeBombEvasion()`을 구현하여 활성 폭탄을 보유하거나 `EVADING` 상태로 저장된 아군 폭격병이 복원 즉시 안전 타일로 자력 회피하도록 수리.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle55_zerogc_vfx_pools_chests_entity_resume.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 전투·아이템·플로팅 텍스트·주기적 세이브 복원 혼합 Zero-GC 카오스 소크 테스트 전수 통과 — 8개 전 씬 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,446 / 2,446 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1150ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+

@@ -72,6 +72,10 @@ export class MiniBomberAlly extends BaseEntity {
     this.overheadUI.setIntent('🛡️', true);
   }
 
+  public get aiState(): string {
+    return this.escapePath.length > 0 ? 'EVADING' : 'FOLLOWING';
+  }
+
   public onBombExploded(): void {
     if (this.activeBombs > 0) {
       this.activeBombs--;
@@ -80,6 +84,62 @@ export class MiniBomberAlly extends BaseEntity {
       this.escapePath = clearCoordPathInPlace(this.escapePath);
       this.overheadUI.setIntent('🛡️', true);
     }
+  }
+
+  public resumeBombEvasion(
+    map: number[][],
+    bombTiles: Set<string> | Uint8Array | FlatHazardMask,
+    bombPower: number = this.bombPower
+  ): boolean {
+    const ar = Math.floor(this.y / TILE_SIZE);
+    const ac = Math.floor(this.x / TILE_SIZE);
+    if (ar < 0 || ar >= ROWS || ac < 0 || ac >= COLS) return false;
+
+    sharedMiniBomberBlastMask.clear();
+    cloneBombTilesAsSet(bombTiles, sharedMiniBomberSimBombsMask);
+
+    let hadBombTile = false;
+    const simArr = sharedMiniBomberSimBombsMask.mask;
+    for (let idx = 0; idx < simArr.length; idx++) {
+      if (simArr[idx] !== 0) {
+        hadBombTile = true;
+        sharedAllyPosScratch.r = (idx / COLS) | 0;
+        sharedAllyPosScratch.c = idx % COLS;
+        getBlastTiles(sharedAllyPosScratch, bombPower, map, sharedMiniBomberBlastMask);
+      }
+    }
+
+    if (!hadBombTile) {
+      sharedAllyPosScratch.r = ar;
+      sharedAllyPosScratch.c = ac;
+      getBlastTiles(sharedAllyPosScratch, bombPower, map, sharedMiniBomberBlastMask);
+      sharedMiniBomberSimBombsMask.setCoord(ar, ac, 1);
+    }
+
+    if (!sharedMiniBomberBlastMask.isHazard(ar, ac)) {
+      this.escapePath = clearCoordPathInPlace(this.escapePath);
+      return false;
+    }
+
+    sharedAllyPosScratch.r = ar;
+    sharedAllyPosScratch.c = ac;
+    const escape = findEscapePathBFS(
+      sharedAllyPosScratch,
+      sharedMiniBomberBlastMask,
+      map,
+      sharedMiniBomberSimBombsMask,
+      8,
+      undefined,
+      sharedAllyTempEscapeScratch
+    );
+    if (escape && escape.length > 0) {
+      this.escapePath = copyCoordPathInPlace(this.escapePath, escape);
+      this.evadeTimeoutMs = 2500;
+      this.overheadUI.setIntent('💨', true);
+      return true;
+    }
+    this.escapePath = clearCoordPathInPlace(this.escapePath);
+    return false;
   }
 
   public updateAI(
@@ -435,6 +495,7 @@ export class PetDroneAlly extends BaseEntity {
               acquire: () => Phaser.GameObjects.Arc | null;
               release: (arc: Phaser.GameObjects.Arc) => void;
             };
+            registerTransientVfxCleanup?: (cleanup: () => void) => (() => void) | undefined;
           };
           const cPool = sceneWithPool.circlePool;
           if (cPool) {
@@ -453,12 +514,18 @@ export class PetDroneAlly extends BaseEntity {
                 .setScale(1)
                 .setDepth(15);
               let boltReleased = false;
+              let unregisterBolt: (() => void) | undefined;
               const releaseBolt = () => {
-                if (!boltReleased && sceneWithPool.circlePool === cPool) {
-                  boltReleased = true;
+                if (boltReleased) return;
+                boltReleased = true;
+                unregisterBolt?.();
+                unregisterBolt = undefined;
+                (this.scene?.tweens as { killTweensOf?: (t: unknown) => void } | undefined)?.killTweensOf?.(bolt);
+                if (sceneWithPool.circlePool === cPool) {
                   cPool.release(bolt);
                 }
               };
+              unregisterBolt = sceneWithPool.registerTransientVfxCleanup?.(releaseBolt);
               this.scene.tweens.add({
                 targets: bolt,
                 x: targetEnemy.x,
@@ -578,6 +645,7 @@ export class ShieldGuardAlly extends BaseEntity {
             acquire: () => Phaser.GameObjects.Arc | null;
             release: (arc: Phaser.GameObjects.Arc) => void;
           };
+          registerTransientVfxCleanup?: (cleanup: () => void) => (() => void) | undefined;
         };
         const cPool = sceneWithPool.circlePool;
         if (cPool) {
@@ -596,15 +664,21 @@ export class ShieldGuardAlly extends BaseEntity {
               .setScale(1)
               .setDepth(12);
             let ringReleased = false;
+            let unregisterRing: (() => void) | undefined;
             const releaseRing = () => {
-              if (!ringReleased && sceneWithPool.circlePool === cPool) {
-                ringReleased = true;
-                if (typeof ring.setStrokeStyle === 'function') {
-                  ring.setStrokeStyle(0, 0, 0);
-                }
+              if (ringReleased) return;
+              ringReleased = true;
+              unregisterRing?.();
+              unregisterRing = undefined;
+              (this.scene?.tweens as { killTweensOf?: (t: unknown) => void } | undefined)?.killTweensOf?.(ring);
+              if (typeof ring.setStrokeStyle === 'function') {
+                ring.setStrokeStyle(0, 0, 0);
+              }
+              if (sceneWithPool.circlePool === cPool) {
                 cPool.release(ring);
               }
             };
+            unregisterRing = sceneWithPool.registerTransientVfxCleanup?.(releaseRing);
             this.scene.tweens.add({
               targets: ring,
               radius: this.config.tauntRadiusTiles * TILE_SIZE,

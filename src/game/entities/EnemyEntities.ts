@@ -1224,12 +1224,39 @@ export class GhostEnemy extends BaseEntity {
   public config = ENEMY_ARCHETYPES.GHOST;
   private pathRecalcTimer: number = 0;
   private dashCooldownTimer: number = 4000;
-  private isMaterialized: boolean = false;
+  public isMaterialized: boolean = false;
   private materializeUntil: number = 0;
+  private _pendingMaterializeDurationMs: number = 0;
   private currentPath: GridCoord[] = [];
   public isDashing: boolean = false;
   public dashRemainingMs: number = 0;
   public dashDir: { x: number; y: number } = { x: 0, y: 0 };
+
+  public get aiState(): EnemyState {
+    return this.isDashing
+      ? EnemyState.ATTACK
+      : this.isMaterialized
+        ? EnemyState.MATERIALIZED
+        : EnemyState.PHASING;
+  }
+
+  public getRemainingMaterializeMs(): number {
+    if (!this.isMaterialized) return 0;
+    if (this._pendingMaterializeDurationMs > 0 && this._lastEntityTimeMs < 0) {
+      return Math.max(0, Math.round(this._pendingMaterializeDurationMs));
+    }
+    return Math.max(0, Math.round(this.materializeUntil - this.getEntityClockNow()));
+  }
+
+  public restoreMaterializedWindow(durationMs: number, fallbackNowMs: number = 0): void {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    const safeNow = Number.isFinite(fallbackNowMs) && fallbackNowMs >= 0 ? fallbackNowMs : 0;
+    this.isMaterialized = true;
+    this.materializeUntil = safeNow + durationMs;
+    this._pendingMaterializeDurationMs = this._lastEntityTimeMs < 0 ? durationMs : 0;
+    this.setAlpha(1.0);
+    this.overheadUI.setIntent('⚡', true);
+  }
 
   constructor(scene: Phaser.Scene, x: number, y: number, texture: string = 'enemy') {
     super(
@@ -1261,6 +1288,7 @@ export class GhostEnemy extends BaseEntity {
     this.dashCooldownTimer = 4000;
     this.isMaterialized = false;
     this.materializeUntil = 0;
+    this._pendingMaterializeDurationMs = 0;
     this.currentPath = clearPathInPlace(this.currentPath);
     this.isDashing = false;
     this.dashRemainingMs = 0;
@@ -1279,6 +1307,17 @@ export class GhostEnemy extends BaseEntity {
     bombTiles: Set<string> | Uint8Array | FlatHazardMask
   ) {
     if (this.isDead || !this.active) return;
+    if (
+      this._lastEntityTimeMs < 0 &&
+      this._pendingMaterializeDurationMs > 0 &&
+      this.isMaterialized &&
+      typeof currentTime === 'number' &&
+      Number.isFinite(currentTime)
+    ) {
+      const safeDelta = Number.isFinite(delta) && delta > 0 ? delta : 0;
+      this.materializeUntil = (currentTime - safeDelta) + this._pendingMaterializeDurationMs;
+      this._pendingMaterializeDurationMs = 0;
+    }
     this.updateEntity(delta, currentTime);
 
     if (this.isStunned) {
@@ -1291,6 +1330,8 @@ export class GhostEnemy extends BaseEntity {
         this.isMaterialized = false;
         this.setAlpha(0.65);
         this.overheadUI.setIntent('👻', true);
+      } else {
+        this.setAlpha(1.0);
       }
     }
 

@@ -24,6 +24,7 @@ interface ISceneShadowPool {
     acquire: () => Phaser.GameObjects.Arc | null;
     release: (arc: Phaser.GameObjects.Arc) => void;
   };
+  registerTransientVfxCleanup?: (cleanup: () => void) => (() => void) | undefined;
 }
 
 export function applyPhysicsBodyInvariantGuard(
@@ -119,6 +120,8 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   private _isSquashStretching: boolean = false;
   protected _isMovingAnimation: boolean = false;
   protected _lastEntityTimeMs: number = -1;
+  private _pendingStunDurationMs: number = 0;
+  private _pendingSlowDurationMs: number = 0;
   public dropShadow?: Phaser.GameObjects.Sprite;
   public dropShadowScale: number = 1.0;
 
@@ -146,6 +149,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   public applyStun(durationMs: number, nowOverrideMs?: number): void {
     if (!Number.isFinite(durationMs) || durationMs <= 0 || this.isDead) return;
     this.isStunned = true;
+    this._pendingStunDurationMs = 0;
     const now =
       typeof nowOverrideMs === 'number' && Number.isFinite(nowOverrideMs) && nowOverrideMs >= 0
         ? (this._lastEntityTimeMs = nowOverrideMs)
@@ -160,11 +164,73 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   public applySpeedMultiplier(multiplier: number, durationMs: number, nowOverrideMs?: number): void {
     if (!Number.isFinite(multiplier) || multiplier <= 0 || !Number.isFinite(durationMs) || durationMs <= 0 || this.isDead) return;
     this.speedMultiplier = Math.min(this.speedMultiplier, multiplier);
+    this._pendingSlowDurationMs = 0;
     const now =
       typeof nowOverrideMs === 'number' && Number.isFinite(nowOverrideMs) && nowOverrideMs >= 0
         ? (this._lastEntityTimeMs = nowOverrideMs)
         : this.getEntityClockNow();
     this.speedMultiplierUntilMs = Math.max(this.speedMultiplierUntilMs, now + durationMs);
+  }
+
+  public getRemainingStunMs(): number {
+    if (!this.isStunned) return 0;
+    if (this._pendingStunDurationMs > 0 && this._lastEntityTimeMs < 0) {
+      return Math.max(0, Math.round(this._pendingStunDurationMs));
+    }
+    return Math.max(0, Math.round(this.stunUntil - this.getEntityClockNow()));
+  }
+
+  public getRemainingSpeedModifierMs(): number {
+    if (this.speedMultiplier === 1.0 || this.speedMultiplier <= 0) return 0;
+    if (this._pendingSlowDurationMs > 0 && this._lastEntityTimeMs < 0) {
+      return Math.max(0, Math.round(this._pendingSlowDurationMs));
+    }
+    return Math.max(0, Math.round(this.speedMultiplierUntilMs - this.getEntityClockNow()));
+  }
+
+  public restoreCombatStatus(
+    status: {
+      invulnerableRemainingMs?: number;
+      stunRemainingMs?: number;
+      speedMultiplier?: number;
+      slowRemainingMs?: number;
+    },
+    fallbackNowMs: number = 0
+  ): void {
+    const safeNow = Number.isFinite(fallbackNowMs) && fallbackNowMs >= 0 ? fallbackNowMs : 0;
+    if (
+      typeof status.invulnerableRemainingMs === 'number' &&
+      Number.isFinite(status.invulnerableRemainingMs) &&
+      status.invulnerableRemainingMs > 0
+    ) {
+      this.invulnerableTimer = status.invulnerableRemainingMs;
+    }
+    if (
+      typeof status.stunRemainingMs === 'number' &&
+      Number.isFinite(status.stunRemainingMs) &&
+      status.stunRemainingMs > 0
+    ) {
+      const stunRem = status.stunRemainingMs;
+      this.isStunned = true;
+      this.stunUntil = safeNow + stunRem;
+      this._pendingStunDurationMs = this._lastEntityTimeMs < 0 ? stunRem : 0;
+      super.setVelocity(0, 0);
+      this.overheadUI?.setIntent('💫', true);
+    }
+    if (
+      typeof status.slowRemainingMs === 'number' &&
+      Number.isFinite(status.slowRemainingMs) &&
+      status.slowRemainingMs > 0 &&
+      typeof status.speedMultiplier === 'number' &&
+      Number.isFinite(status.speedMultiplier) &&
+      status.speedMultiplier > 0 &&
+      status.speedMultiplier !== 1.0
+    ) {
+      const slowRem = status.slowRemainingMs;
+      this.speedMultiplier = status.speedMultiplier;
+      this.speedMultiplierUntilMs = Math.max(1, safeNow + slowRem);
+      this._pendingSlowDurationMs = this._lastEntityTimeMs < 0 ? slowRem : 0;
+    }
   }
 
   public override setScale(x?: number, y?: number): this {
@@ -281,6 +347,8 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     this._isSquashStretching = false;
     this._isMovingAnimation = false;
     this._lastEntityTimeMs = -1;
+    this._pendingStunDurationMs = 0;
+    this._pendingSlowDurationMs = 0;
     this.displayOriginY = this.baseDisplayOriginY;
 
     this.setAngle(0);
@@ -426,12 +494,18 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
             .setScale(1);
           spark.setDepth(14);
           let sparkReleased = false;
+          let unregisterSpark: (() => void) | undefined;
           const releaseSpark = () => {
-            if (!sparkReleased && sceneWithPool?.circlePool === circlePool) {
-              sparkReleased = true;
+            if (sparkReleased) return;
+            sparkReleased = true;
+            unregisterSpark?.();
+            unregisterSpark = undefined;
+            (sparkScene.tweens as { killTweensOf?: (t: unknown) => void } | undefined)?.killTweensOf?.(spark);
+            if (sceneWithPool?.circlePool === circlePool) {
               circlePool.release(spark);
             }
           };
+          unregisterSpark = sceneWithPool?.registerTransientVfxCleanup?.(releaseSpark);
           sparkScene.tweens.add({
             targets: spark,
             x: deathX + Math.cos(angle) * 22,
@@ -525,6 +599,18 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   public updateEntity(delta: number, currentTime: number = 0): void {
     if (this.isDead || !this.active) return;
     if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
+      if (this._lastEntityTimeMs < 0) {
+        const safeDelta = Number.isFinite(delta) && delta > 0 ? delta : 0;
+        const frameStartMs = currentTime - safeDelta;
+        if (this._pendingStunDurationMs > 0 && this.isStunned) {
+          this.stunUntil = frameStartMs + this._pendingStunDurationMs;
+          this._pendingStunDurationMs = 0;
+        }
+        if (this._pendingSlowDurationMs > 0 && this.speedMultiplier !== 1.0) {
+          this.speedMultiplierUntilMs = Math.max(1, frameStartMs + this._pendingSlowDurationMs);
+          this._pendingSlowDurationMs = 0;
+        }
+      }
       this._lastEntityTimeMs = currentTime;
     }
 

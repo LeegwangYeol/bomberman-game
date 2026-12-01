@@ -659,21 +659,31 @@ export default class GameScene extends Phaser.Scene {
     }
   }
 
+  private releaseItemAuxVisuals(it?: Phaser.Physics.Arcade.Sprite | null): void {
+    if (!it) return;
+    if (typeof it.getData === 'function') {
+      const s = it.getData('itemShadow') as Phaser.GameObjects.Sprite | null | undefined;
+      if (s && s !== (it as unknown)) {
+        this.tweens?.killTweensOf?.(s);
+        if (s.active) {
+          this.shadowPool?.release(s);
+        }
+      }
+      it.setData?.('itemShadow', null);
+      const releaseGlow = it.getData('itemGlowRelease') as (() => void) | null | undefined;
+      if (typeof releaseGlow === 'function') {
+        it.setData?.('itemGlowRelease', null);
+        releaseGlow();
+      }
+    }
+    this.tweens?.killTweensOf?.(it);
+  }
+
   private releaseAllItemShadows(): void {
     if (!this.items || typeof this.items.getChildren !== 'function') return;
     const children = this.items.getChildren();
     for (let i = 0; i < children.length; i++) {
-      const it = children[i] as Phaser.Physics.Arcade.Sprite | undefined;
-      if (!it) continue;
-      this.tweens?.killTweensOf?.(it);
-      if (typeof it.getData === 'function') {
-        const s = it.getData('itemShadow') as Phaser.GameObjects.Sprite | null | undefined;
-        if (s && s !== (it as unknown)) {
-          this.tweens?.killTweensOf?.(s);
-          this.shadowPool?.release(s);
-        }
-        it.setData?.('itemShadow', null);
-      }
+      this.releaseItemAuxVisuals(children[i] as Phaser.Physics.Arcade.Sprite | undefined);
     }
   }
 
@@ -1019,7 +1029,7 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     this.bossHitBombIds.add(bId);
-    this.time?.delayedCall?.(1000, () => {
+    this.scheduleTransientCall(1000, () => {
       this.bossHitBombIds.delete(bId);
     });
   }
@@ -1285,6 +1295,7 @@ export default class GameScene extends Phaser.Scene {
   private poisonMistGraphicsDirty: boolean = false;
   private lastFrostAudioState: FrostLifecycleState = FrostLifecycleState.DORMANT;
   private readonly scratchMeteorUsedMask: Uint8Array = new Uint8Array(ROWS * COLS);
+  private readonly scratchGildedChestMask: Uint8Array = new Uint8Array(ROWS * COLS);
   private readonly scratchMeteorTargetsR: Int16Array = new Int16Array(32);
   private readonly scratchMeteorTargetsC: Int16Array = new Int16Array(32);
   private static readonly CHRONO_TICK_DELAYS_MS: readonly number[] = Object.freeze([2000, 3000, 4000, 4500]);
@@ -2107,8 +2118,8 @@ export default class GameScene extends Phaser.Scene {
 
     if (this.physics && this.physics.world) {
       this.physics.world.pause();
-      if (this.time && this.time.delayedCall) {
-        this.time.delayedCall(durationMs, () => {
+      if (typeof this.time?.delayedCall === 'function') {
+        this.scheduleTransientCall(durationMs, () => {
           if (!this.isGameOver && this.physics && this.physics.world && this.physics.world.isPaused) {
             this.physics.world.resume();
           }
@@ -2213,6 +2224,7 @@ export default class GameScene extends Phaser.Scene {
     this.cancelModeChainTimers();
     this.teardownActiveUltimateStates();
     this.releaseAllActiveExplosions();
+    this.floatingTextManager?.reset();
     if (normalized === 'boss_rush') {
       this.activeGameMode = GameModeType.BOSS_RUSH;
       this.currentBossIndex = 0;
@@ -2404,6 +2416,38 @@ export default class GameScene extends Phaser.Scene {
     }
   };
 
+  private applyRestoredEntityCombatStatus(
+    ent: BaseEntity,
+    se: SerializedEntity,
+    fallbackNowMs: number
+  ): void {
+    ent.restoreCombatStatus(se, fallbackNowMs);
+    if (
+      typeof se.bombCooldownMs === 'number' &&
+      Number.isFinite(se.bombCooldownMs) &&
+      se.bombCooldownMs >= 0 &&
+      (ent instanceof BomberEnemy || ent instanceof ChaserEnemy || ent instanceof MiniBomberAlly)
+    ) {
+      ent.bombCooldownTimer = se.bombCooldownMs;
+    }
+    if (
+      typeof se.tradeCooldownMs === 'number' &&
+      Number.isFinite(se.tradeCooldownMs) &&
+      se.tradeCooldownMs > 0 &&
+      ent instanceof MerchantNPC
+    ) {
+      ent.tradeCooldownMs = se.tradeCooldownMs;
+    }
+    if (
+      typeof se.materializeRemainingMs === 'number' &&
+      Number.isFinite(se.materializeRemainingMs) &&
+      se.materializeRemainingMs > 0 &&
+      ent instanceof GhostEnemy
+    ) {
+      ent.restoreMaterializedWindow(se.materializeRemainingMs, fallbackNowMs);
+    }
+  }
+
   private onResumeRunState = (savedRun: unknown) => {
     if (!savedRun || typeof savedRun !== 'object') {
       this.emitStatsUpdate();
@@ -2414,6 +2458,15 @@ export default class GameScene extends Phaser.Scene {
     this.clearMasteryAndDebuffTimers();
     this.teardownActiveUltimateStates();
     this.releaseAllActiveExplosions();
+    this.floatingTextManager?.reset();
+    if (this.shieldVisual) {
+      if (this.graphicsPool) {
+        this.graphicsPool.release(this.shieldVisual);
+      } else {
+        this.shieldVisual.destroy();
+      }
+      this.shieldVisual = null;
+    }
     this.isInvulnerable = false;
     this.shieldInvulnerableUntil = 0;
     this.isDashing = false;
@@ -2494,6 +2547,25 @@ export default class GameScene extends Phaser.Scene {
         }
         this.map.length = ROWS;
         if (this.blocks) {
+          this.scratchGildedChestMask.fill(0);
+          if (Array.isArray(state.board.gildedChests)) {
+            for (let gci = 0; gci < state.board.gildedChests.length; gci++) {
+              const gc = state.board.gildedChests[gci];
+              if (
+                gc &&
+                typeof gc.row === 'number' &&
+                typeof gc.col === 'number' &&
+                Number.isInteger(gc.row) &&
+                Number.isInteger(gc.col) &&
+                gc.row >= 0 &&
+                gc.row < ROWS &&
+                gc.col >= 0 &&
+                gc.col < COLS
+              ) {
+                this.scratchGildedChestMask[gc.row * COLS + gc.col] = 1;
+              }
+            }
+          }
           this.releaseGroupAoShadows(this.blocks);
           this.blocks.clear(true, true);
           for (let r = 0; r < ROWS; r++) {
@@ -2507,6 +2579,10 @@ export default class GameScene extends Phaser.Scene {
                 block.setDepth(RENDER_DEPTH.BLOCKS);
                 block.setData('row', r);
                 block.setData('col', c);
+                if (this.scratchGildedChestMask[r * COLS + c] === 1) {
+                  block.setData('isChest', true);
+                  block.setTint?.(0xfbbf24);
+                }
                 block.setImmovable(true);
                 (block.body as Phaser.Physics.Arcade.StaticBody)?.updateFromGameObject();
                 if (r < ROWS - 1 && this.rectPool) {
@@ -2730,6 +2806,13 @@ export default class GameScene extends Phaser.Scene {
       }
     }
 
+    const entityClockBaseMs =
+      this.lastFrameTimeMs >= 0
+        ? this.lastFrameTimeMs
+        : typeof this.time?.now === 'number' && Number.isFinite(this.time.now)
+          ? this.time.now
+          : 0;
+
     // 4b. Restore active entities when explicitly serialized (Zero-GC pooled entity revival across factions)
     if (this.enemies && Array.isArray(state.activeEntities)) {
       this.deactivateGroupEntities(this.enemies);
@@ -2786,6 +2869,9 @@ export default class GameScene extends Phaser.Scene {
             allyEnt.overheadUI.maxHp = allyEnt.maxHp;
             allyEnt.overheadUI.update(allyEnt.x, allyEnt.y, allyEnt.hp);
           }
+          (allyEnt as unknown as { _restoredWasEvading?: boolean })._restoredWasEvading =
+            typeof se.aiState === 'string' && se.aiState.toUpperCase() === 'EVADING';
+          this.applyRestoredEntityCombatStatus(allyEnt, se, entityClockBaseMs);
           if (!allyEnt.dropShadow || !allyEnt.dropShadow.active) {
             this.attachEntityDropShadow(allyEnt, allyEnt.dropShadowScale || 1.0);
           }
@@ -2819,6 +2905,7 @@ export default class GameScene extends Phaser.Scene {
             neutralEnt.overheadUI.maxHp = neutralEnt.maxHp;
             neutralEnt.overheadUI.update(neutralEnt.x, neutralEnt.y, neutralEnt.hp);
           }
+          this.applyRestoredEntityCombatStatus(neutralEnt, se, entityClockBaseMs);
           if (!neutralEnt.dropShadow || !neutralEnt.dropShadow.active) {
             this.attachEntityDropShadow(neutralEnt, neutralEnt.dropShadowScale || 1.0);
           }
@@ -2894,6 +2981,7 @@ export default class GameScene extends Phaser.Scene {
             ent.changeState(EnemyState.PATROL);
           }
         }
+        this.applyRestoredEntityCombatStatus(ent, se, entityClockBaseMs);
         if (!ent.dropShadow || !ent.dropShadow.active) {
           this.attachEntityDropShadow(ent, ent.dropShadowScale || 1.0);
         }
@@ -2948,6 +3036,9 @@ export default class GameScene extends Phaser.Scene {
           allyEnt.overheadUI.maxHp = allyEnt.maxHp;
           allyEnt.overheadUI.update(allyEnt.x, allyEnt.y, allyEnt.hp);
         }
+        (allyEnt as unknown as { _restoredWasEvading?: boolean })._restoredWasEvading =
+          typeof sa.aiState === 'string' && sa.aiState.toUpperCase() === 'EVADING';
+        this.applyRestoredEntityCombatStatus(allyEnt, sa, entityClockBaseMs);
         if (!allyEnt.dropShadow || !allyEnt.dropShadow.active) {
           this.attachEntityDropShadow(allyEnt, allyEnt.dropShadowScale || 1.0);
         }
@@ -2989,6 +3080,7 @@ export default class GameScene extends Phaser.Scene {
           neutralEnt.overheadUI.maxHp = neutralEnt.maxHp;
           neutralEnt.overheadUI.update(neutralEnt.x, neutralEnt.y, neutralEnt.hp);
         }
+        this.applyRestoredEntityCombatStatus(neutralEnt, sn, entityClockBaseMs);
         if (!neutralEnt.dropShadow || !neutralEnt.dropShadow.active) {
           this.attachEntityDropShadow(neutralEnt, neutralEnt.dropShadowScale || 1.0);
         }
@@ -3212,8 +3304,8 @@ export default class GameScene extends Phaser.Scene {
         }
       }
 
-      // Reconstruct safe bomb-evasion escape trajectories for revived enemy bombers/chasers
-      if (this.enemies && this.map && this.map.length === ROWS) {
+      // Reconstruct safe bomb-evasion escape trajectories for revived enemy bombers/chasers & MiniBomberAlly
+      if (this.map && this.map.length === ROWS) {
         this.persistentHazardMask.clear();
         const restoredBombsList = this.bombs.getChildren();
         for (let rbi = 0; rbi < restoredBombsList.length; rbi++) {
@@ -3226,20 +3318,37 @@ export default class GameScene extends Phaser.Scene {
             );
           }
         }
-        const revivedEnemyList = this.enemies.getChildren();
-        for (let rei = 0; rei < revivedEnemyList.length; rei++) {
-          const re = revivedEnemyList[rei] as unknown as BaseEntity & {
-            _restoredWasEvading?: boolean;
-            activeBombs?: number;
-          };
-          if (!re || !re.active || re.isDead) continue;
-          const wasEvading = Boolean(re._restoredWasEvading);
-          re._restoredWasEvading = false;
-          if (
-            (re instanceof BomberEnemy || re instanceof ChaserEnemy) &&
-            (wasEvading || (re.activeBombs ?? 0) > 0)
-          ) {
-            re.resumeBombEvasion(this.map, this.persistentHazardMask, re.bombPower);
+        if (this.enemies) {
+          const revivedEnemyList = this.enemies.getChildren();
+          for (let rei = 0; rei < revivedEnemyList.length; rei++) {
+            const re = revivedEnemyList[rei] as unknown as BaseEntity & {
+              _restoredWasEvading?: boolean;
+              activeBombs?: number;
+            };
+            if (!re || !re.active || re.isDead) continue;
+            const wasEvading = Boolean(re._restoredWasEvading);
+            re._restoredWasEvading = false;
+            if (
+              (re instanceof BomberEnemy || re instanceof ChaserEnemy) &&
+              (wasEvading || (re.activeBombs ?? 0) > 0)
+            ) {
+              re.resumeBombEvasion(this.map, this.persistentHazardMask, re.bombPower);
+            }
+          }
+        }
+        if (this.allies) {
+          const revivedAllyList = this.allies.getChildren();
+          for (let rai = 0; rai < revivedAllyList.length; rai++) {
+            const ra = revivedAllyList[rai] as unknown as BaseEntity & {
+              _restoredWasEvading?: boolean;
+              activeBombs?: number;
+            };
+            if (!ra || !ra.active || ra.isDead) continue;
+            const wasEvading = Boolean(ra._restoredWasEvading);
+            ra._restoredWasEvading = false;
+            if (ra instanceof MiniBomberAlly && (wasEvading || (ra.activeBombs ?? 0) > 0)) {
+              ra.resumeBombEvasion(this.map, this.persistentHazardMask, ra.bombPower);
+            }
           }
         }
       }
@@ -3851,9 +3960,37 @@ export default class GameScene extends Phaser.Scene {
           hp?: number;
           maxHp?: number;
           aiState?: string;
+          invulnerableTimer?: number;
+          bombCooldownTimer?: number;
+          tradeCooldownMs?: number;
         };
         if (ent && ent.active) {
           const resolvedArchetype = ent.archetype || ent.entityType || fallbackArchetype;
+          const baseEnt = ent instanceof BaseEntity ? ent : null;
+          const invulnRemMs =
+            typeof ent.invulnerableTimer === 'number' &&
+            Number.isFinite(ent.invulnerableTimer) &&
+            ent.invulnerableTimer > 0
+              ? Math.round(ent.invulnerableTimer)
+              : 0;
+          const stunRemMs = baseEnt ? baseEnt.getRemainingStunMs() : 0;
+          const slowRemMs = baseEnt ? baseEnt.getRemainingSpeedModifierMs() : 0;
+          const speedMult = baseEnt && slowRemMs > 0 ? baseEnt.speedMultiplier : 1.0;
+          const bombCdMs =
+            typeof ent.bombCooldownTimer === 'number' &&
+            Number.isFinite(ent.bombCooldownTimer) &&
+            ent.bombCooldownTimer > 0
+              ? Math.round(ent.bombCooldownTimer)
+              : 0;
+          const tradeCdMs =
+            ent instanceof MerchantNPC &&
+            Number.isFinite(ent.tradeCooldownMs) &&
+            ent.tradeCooldownMs > 0
+              ? Math.round(ent.tradeCooldownMs)
+              : 0;
+          const materializeRemMs =
+            ent instanceof GhostEnemy ? ent.getRemainingMaterializeMs() : 0;
+
           out.push({
             id: ent.id || ent.entityId || this.getStableEntityId(ent),
             archetype: resolvedArchetype,
@@ -3863,6 +4000,14 @@ export default class GameScene extends Phaser.Scene {
             hp: typeof ent.hp === 'number' ? ent.hp : 1,
             maxHp: typeof ent.maxHp === 'number' ? ent.maxHp : 1,
             aiState: ent.aiState || 'IDLE',
+            ...(invulnRemMs > 0 ? { invulnerableRemainingMs: invulnRemMs } : {}),
+            ...(stunRemMs > 0 ? { stunRemainingMs: stunRemMs } : {}),
+            ...(slowRemMs > 0 && speedMult !== 1.0
+              ? { speedMultiplier: speedMult, slowRemainingMs: slowRemMs }
+              : {}),
+            ...(bombCdMs > 0 ? { bombCooldownMs: bombCdMs } : {}),
+            ...(tradeCdMs > 0 ? { tradeCooldownMs: tradeCdMs } : {}),
+            ...(materializeRemMs > 0 ? { materializeRemainingMs: materializeRemMs } : {}),
           });
         }
       }
@@ -4120,6 +4265,29 @@ export default class GameScene extends Phaser.Scene {
           : 1000
         : 0;
 
+    const serializedGildedChests: Array<{ row: number; col: number }> = [];
+    if (this.blocks && typeof this.blocks.getChildren === 'function') {
+      const blockChildren = this.blocks.getChildren();
+      for (let bci = 0; bci < blockChildren.length; bci++) {
+        const b = blockChildren[bci] as Phaser.Physics.Arcade.Sprite | undefined;
+        if (b && b.active && typeof b.getData === 'function' && b.getData('isChest') === true) {
+          const rawR = b.getData('row');
+          const rawC = b.getData('col');
+          const r =
+            typeof rawR === 'number' && Number.isInteger(rawR)
+              ? rawR
+              : Math.floor(b.y / TILE_SIZE);
+          const c =
+            typeof rawC === 'number' && Number.isInteger(rawC)
+              ? rawC
+              : Math.floor(b.x / TILE_SIZE);
+          if (r >= 0 && r < ROWS && c >= 0 && c < COLS) {
+            serializedGildedChests.push({ row: r, col: c });
+          }
+        }
+      }
+    }
+
     return {
       version: 1,
       timestamp: Date.now(),
@@ -4165,6 +4333,7 @@ export default class GameScene extends Phaser.Scene {
         cols: COLS,
         mapRLE: compressGrid(this.map || []),
         map: this.map ? this.map.map((r) => [...r]) : undefined,
+        ...(serializedGildedChests.length > 0 ? { gildedChests: serializedGildedChests } : {}),
       },
       activeBombs: serializedBombs,
       activeEntities: serializedEntities,
@@ -4225,6 +4394,7 @@ export default class GameScene extends Phaser.Scene {
     this.clearPoisonMist();
     this.lastFrostAudioState = FrostLifecycleState.DORMANT;
     this.scratchMeteorUsedMask.fill(0);
+    this.scratchGildedChestMask.fill(0);
     this.destroyedBlocksThisTick.clear();
     if (this.dashDecoyTimer) {
       this.dashDecoyTimer.remove?.(false);
@@ -4492,6 +4662,7 @@ export default class GameScene extends Phaser.Scene {
     this.clearPoisonMist();
     this.lastFrostAudioState = FrostLifecycleState.DORMANT;
     this.scratchMeteorUsedMask.fill(0);
+    this.scratchGildedChestMask.fill(0);
     this.lastAbyssalRelicAudioMs = -9999;
     if (this.dashDecoyTimer) {
       this.dashDecoyTimer.remove?.(false);
@@ -5372,13 +5543,7 @@ export default class GameScene extends Phaser.Scene {
       if (!item || !item.active) return;
       const type = item.getData('itemType') as ItemType;
       this.collectItem(type, item.x, item.y);
-      const shadow = item.getData('itemShadow') as Phaser.GameObjects.Sprite | null;
-      if (shadow && shadow.active) {
-        if (this.tweens) this.tweens.killTweensOf(shadow);
-        if (this.shadowPool) this.shadowPool.release(shadow);
-        item.setData('itemShadow', null);
-      }
-      if (this.tweens) this.tweens.killTweensOf(item);
+      this.releaseItemAuxVisuals(item);
       if (item.active) {
         this.safeDisableSpriteBody(item);
       }
@@ -5390,13 +5555,7 @@ export default class GameScene extends Phaser.Scene {
       if (!item || !item.active) return;
       const spawnTime = (item.getData('spawnTime') as number) || 0;
       if (!isItemProtectedFromExplosion(spawnTime, this.time.now)) {
-        const shadow = item.getData('itemShadow') as Phaser.GameObjects.Sprite | null;
-        if (shadow && shadow.active) {
-          if (this.tweens) this.tweens.killTweensOf(shadow);
-          if (this.shadowPool) this.shadowPool.release(shadow);
-          item.setData('itemShadow', null);
-        }
-        if (this.tweens) this.tweens.killTweensOf(item);
+        this.releaseItemAuxVisuals(item);
         if (item.active) {
           this.safeDisableSpriteBody(item);
         }
@@ -7999,13 +8158,7 @@ export default class GameScene extends Phaser.Scene {
               if (activeCrisis.shouldIncinerateEntity(ir, ic)) {
                 const spawnTime = (item.getData?.('spawnTime') as number) || 0;
                 if (!isItemProtectedFromExplosion(spawnTime, nowMs)) {
-                  const shadow = item.getData?.('itemShadow') as Phaser.GameObjects.Sprite | null | undefined;
-                  if (shadow && shadow !== (item as unknown) && shadow.active) {
-                    this.tweens?.killTweensOf?.(shadow);
-                    this.shadowPool?.release(shadow);
-                    item.setData?.('itemShadow', null);
-                  }
-                  this.tweens?.killTweensOf?.(item);
+                  this.releaseItemAuxVisuals(item);
                   this.safeDisableSpriteBody(item);
                 }
               }
@@ -13594,15 +13747,7 @@ export default class GameScene extends Phaser.Scene {
     const item = this.acquirePooledGroupSprite(this.items, centerX, centerY, textureKey);
     if (!item) return;
 
-    if (typeof this.tweens?.killTweensOf === 'function') {
-      this.tweens.killTweensOf(item);
-    }
-    const prevShadow = item.getData?.('itemShadow') as Phaser.GameObjects.Sprite | null | undefined;
-    if (prevShadow && prevShadow !== (item as unknown) && prevShadow.active) {
-      if (typeof this.tweens?.killTweensOf === 'function') this.tweens.killTweensOf(prevShadow);
-      if (this.shadowPool) this.shadowPool.release(prevShadow);
-    }
-    item.setData('itemShadow', null);
+    this.releaseItemAuxVisuals(item);
     item.setData('bobTweenKilled', false);
 
     item.setDepth(RENDER_DEPTH.ITEMS);
@@ -13616,8 +13761,16 @@ export default class GameScene extends Phaser.Scene {
     item.setData('row', row);
     item.setData('col', col);
 
-    // 600ms grace period golden glow ring (strictly clamped alpha <= 0.36 for floor non-occlusion)
-    const glowCirclePool = this.circlePool;
+    // 600ms grace period golden glow ring (strictly clamped alpha <= 0.36 for floor non-occlusion;
+    // skipped when restoring items whose explosion-protection window has already elapsed)
+    const nowForGraceMs =
+      typeof this.time?.now === 'number' && Number.isFinite(this.time.now)
+        ? this.time.now
+        : resolvedSpawnTime;
+    const shouldShowGraceGlow =
+      spawnTimeOverride === undefined ||
+      isItemProtectedFromExplosion(resolvedSpawnTime, nowForGraceMs);
+    const glowCirclePool = shouldShowGraceGlow ? this.circlePool : null;
     const glow = glowCirclePool ? glowCirclePool.acquire() : null;
     if (glow) {
       glow.setStrokeStyle?.(1.5, 0xfef08a, 0.40);
@@ -13625,23 +13778,37 @@ export default class GameScene extends Phaser.Scene {
         .setRadius(18).setFillStyle(0xfbbf24, 0.36).setAlpha(0.36).setScale(1);
       glow.setDepth(RENDER_DEPTH.ITEM_GLOW);
       let glowReleased = false;
+      let unregisterGlow: (() => void) | undefined;
       const releaseGlow = () => {
-        if (!glowReleased && this.circlePool === glowCirclePool) {
-          glowReleased = true;
-          glow.setStrokeStyle?.(0, 0, 0);
+        if (glowReleased) return;
+        glowReleased = true;
+        unregisterGlow?.();
+        unregisterGlow = undefined;
+        if (item.getData?.('itemGlowRelease') === releaseGlow) {
+          item.setData?.('itemGlowRelease', null);
+        }
+        this.tweens?.killTweensOf?.(glow);
+        glow.setStrokeStyle?.(0, 0, 0);
+        if (this.circlePool === glowCirclePool) {
           glowCirclePool?.release(glow);
         }
       };
-      this.tweens.add({
-        targets: glow,
-        scaleX: 1.3,
-        scaleY: 1.3,
-        alpha: 0,
-        duration: ITEM_GRACE_PERIOD_MS,
-        ease: 'Sine.easeOut',
-        onComplete: releaseGlow,
-        onStop: releaseGlow,
-      });
+      item.setData('itemGlowRelease', releaseGlow);
+      if (this.tweens?.add) {
+        unregisterGlow = this.registerTransientVfxCleanup?.(releaseGlow);
+        this.tweens.add({
+          targets: glow,
+          scaleX: 1.3,
+          scaleY: 1.3,
+          alpha: 0,
+          duration: ITEM_GRACE_PERIOD_MS,
+          ease: 'Sine.easeOut',
+          onComplete: releaseGlow,
+          onStop: releaseGlow,
+        });
+      } else {
+        releaseGlow();
+      }
     }
 
     // Floating bobbing animation & item hover shadow (Juice M3)
@@ -13678,12 +13845,7 @@ export default class GameScene extends Phaser.Scene {
         if (!hasHook && typeof item.once === 'function') {
           item.setData('hasShadowDestroyHook', true);
           item.once(Phaser.GameObjects.Events.DESTROY, () => {
-            const s = item.getData('itemShadow') as Phaser.GameObjects.Sprite | null;
-            if (s && s !== (item as unknown) && s.active) {
-              if (typeof this.tweens?.killTweensOf === 'function') this.tweens.killTweensOf(s);
-              if (this.shadowPool) this.shadowPool.release(s);
-            }
-            item.setData('itemShadow', null);
+            this.releaseItemAuxVisuals(item);
           });
         }
       }
@@ -13994,9 +14156,13 @@ export default class GameScene extends Phaser.Scene {
     floating.setDepth(RENDER_DEPTH.FLOATING_TEXT);
 
     let released = false;
+    let unregisterFloating: (() => void) | undefined;
     const releaseFloating = () => {
       if (released) return;
       released = true;
+      unregisterFloating?.();
+      unregisterFloating = undefined;
+      this.tweens?.killTweensOf?.(floating);
       if (fPool) {
         if (this.floatingTextPool === fPool) {
           fPool.release(floating);
@@ -14007,6 +14173,7 @@ export default class GameScene extends Phaser.Scene {
     };
 
     if (this.tweens?.add) {
+      unregisterFloating = this.registerTransientVfxCleanup?.(releaseFloating);
       this.tweens.add({
         targets: floating,
         y: targetY,
