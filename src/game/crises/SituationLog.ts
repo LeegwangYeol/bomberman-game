@@ -96,9 +96,23 @@ export class SituationLog {
 
   public emitUpdate(): void {
     if (this.game && this.game.events) {
-      // Emit both names for maximum compatibility
-      this.game.events.emit('situation-log-update', this.state);
-      this.game.events.emit('crisis-situation-log-update', this.state);
+      const eventsObj = this.game.events as {
+        emit: (event: string, ...args: unknown[]) => boolean;
+        listenerCount?: (event: string) => number;
+      };
+      // Emit both names for maximum compatibility, skipping dispatch when zero listeners are registered
+      if (
+        typeof eventsObj.listenerCount !== 'function' ||
+        eventsObj.listenerCount('situation-log-update') > 0
+      ) {
+        eventsObj.emit('situation-log-update', this.state);
+      }
+      if (
+        typeof eventsObj.listenerCount !== 'function' ||
+        eventsObj.listenerCount('crisis-situation-log-update') > 0
+      ) {
+        eventsObj.emit('crisis-situation-log-update', this.state);
+      }
     }
   }
 

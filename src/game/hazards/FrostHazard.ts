@@ -1299,13 +1299,13 @@ export class FrostHazard {
       }
     }
 
-    // 2. Manhattan Diamond Perimeter wavefront
+    // 2. Manhattan Diamond Perimeter wavefront (Zero-GC scalar offsets without inner array allocations)
     for (let dist = 1; dist <= 2; dist++) {
       for (let dr = -dist; dr <= dist; dr++) {
         const dcAbs = dist - Math.abs(dr);
-        const colOffsets = dcAbs === 0 ? [0] : [-dcAbs, dcAbs];
-        for (let k = 0; k < colOffsets.length; k++) {
-          const dc = colOffsets[k];
+        const stepCount = dcAbs === 0 ? 1 : 2;
+        for (let k = 0; k < stepCount; k++) {
+          const dc = dcAbs === 0 ? 0 : k === 0 ? -dcAbs : dcAbs;
           if (Math.abs(dr) === Math.abs(dc)) continue;
 
           const nr = centerR + dr;
@@ -1422,13 +1422,28 @@ export class FrostHazard {
     }
   }
 
-  private unregisterCryoBomb(bombId: string | number): void {
+  private unregisterCryoBomb(bombId: string | number): boolean {
     for (let i = 0; i < this.cryoBombPool.length; i++) {
       const slot = this.cryoBombPool[i];
-      if (slot.active && slot.bombId === bombId) {
+      if (
+        slot.active &&
+        (slot.bombId === bombId ||
+          (typeof slot.bombId !== typeof bombId && String(slot.bombId) === String(bombId)))
+      ) {
         slot.active = false;
-        return;
+        return true;
       }
+    }
+    return false;
+  }
+
+  public releaseCryoBomb(bombId: string | number): boolean {
+    return this.unregisterCryoBomb(bombId);
+  }
+
+  public clearAllCryoBombs(): void {
+    for (let i = 0; i < this.cryoBombPool.length; i++) {
+      this.cryoBombPool[i].active = false;
     }
   }
 

@@ -1333,6 +1333,17 @@ export default class GameScene extends Phaser.Scene {
           tc.resume();
         }
       }
+      if (b.getData?.('isSliding') === true) {
+        if (frozen) {
+          b.setVelocity?.(0, 0);
+        } else {
+          const slideDir = b.getData?.('slideDir') as { x: number; y: number } | undefined;
+          const slideSpeed = (b.getData?.('slideSpeed') as number) || BOMB_KICK_SPEED;
+          if (slideDir && slideDir !== (b as unknown) && (slideDir.x !== 0 || slideDir.y !== 0)) {
+            b.setVelocity?.(slideDir.x * slideSpeed, slideDir.y * slideSpeed);
+          }
+        }
+      }
     }
   }
 
@@ -1895,6 +1906,12 @@ export default class GameScene extends Phaser.Scene {
       slideDir.x = 0;
       slideDir.y = 0;
     }
+    const prevId = bomb.getData?.('id') as string | number | undefined;
+    if (prevId !== undefined && prevId !== null && prevId !== (bomb as unknown)) {
+      this.dynamicHazard?.releaseBombEntanglement?.(prevId);
+      this.frostHazard?.releaseCryoBomb?.(prevId);
+      this.gravityHazard?.clearBombCoreArrival?.(prevId);
+    }
     bomb.setData?.('id', undefined);
     bomb.setData?.('parentBombId', undefined);
     bomb.setData?.('owner', 'player');
@@ -2219,10 +2236,46 @@ export default class GameScene extends Phaser.Scene {
     }
   }
 
+  private syncPlayerIdlePoseToFacing(): void {
+    if (!this.player) return;
+    this.player.anims?.stop?.();
+    switch (this.playerFacing) {
+      case 'up':
+        this.player.setFlipX?.(false);
+        this.player.setFrame?.(3);
+        break;
+      case 'right':
+        this.player.setFlipX?.(false);
+        this.player.setFrame?.(6);
+        break;
+      case 'left':
+        this.player.setFlipX?.(true);
+        this.player.setFrame?.(6);
+        break;
+      case 'down':
+      default:
+        this.player.setFlipX?.(false);
+        this.player.setFrame?.(0);
+        break;
+    }
+  }
+
   private onModeChanged = (mode: string) => {
     const normalized = (mode || '').toLowerCase();
+    const wasGameOver = this.isGameOver;
+    this.isGameOver = false;
     this.cancelModeChainTimers();
     this.teardownActiveUltimateStates();
+    if (wasGameOver) {
+      this.physics?.resume?.();
+      if (this.physics?.world?.isPaused) {
+        this.physics.world.resume();
+      }
+      if (this.player) {
+        this.tweens?.killTweensOf?.(this.player);
+        this.syncPlayerIdlePoseToFacing();
+      }
+    }
     this.releaseAllActiveExplosions();
     this.floatingTextManager?.reset();
     if (normalized === 'boss_rush') {
@@ -2446,6 +2499,14 @@ export default class GameScene extends Phaser.Scene {
     ) {
       ent.restoreMaterializedWindow(se.materializeRemainingMs, fallbackNowMs);
     }
+    if (ent instanceof GhostEnemy) {
+      ent.restoreDashState(
+        se.dashCooldownMs,
+        se.dashRemainingMs,
+        se.dashDirX,
+        se.dashDirY
+      );
+    }
   }
 
   private onResumeRunState = (savedRun: unknown) => {
@@ -2454,9 +2515,14 @@ export default class GameScene extends Phaser.Scene {
       return;
     }
     const state = savedRun as Partial<SerializedRunState>;
+    this.isGameOver = false;
     this.cancelModeChainTimers();
     this.clearMasteryAndDebuffTimers();
     this.teardownActiveUltimateStates();
+    this.physics?.resume?.();
+    if (this.physics?.world?.isPaused) {
+      this.physics.world.resume();
+    }
     this.releaseAllActiveExplosions();
     this.floatingTextManager?.reset();
     if (this.shieldVisual) {
@@ -2484,10 +2550,14 @@ export default class GameScene extends Phaser.Scene {
     }
     this.dashDecoyTarget.active = false;
     if (this.player) {
+      this.tweens?.killTweensOf?.(this.player);
       this.player.setVelocity?.(0, 0);
       this.player.clearTint?.();
       this.player.setScale?.(1, 1);
       this.player.setAngle?.(0);
+      this.player.alpha = 1.0;
+      this.player.setAlpha?.(1.0);
+      this.syncPlayerIdlePoseToFacing();
     }
     this.clearCrisisBonusBombs();
     this.clearPoisonMist();
@@ -2616,6 +2686,7 @@ export default class GameScene extends Phaser.Scene {
       }
       if (state.player.facing) {
         this.playerFacing = state.player.facing;
+        this.syncPlayerIdlePoseToFacing();
       }
       this.secondWindConsumed = Boolean(state.player.secondWindConsumed);
       if (state.player.stats) {
@@ -3184,7 +3255,11 @@ export default class GameScene extends Phaser.Scene {
         const resolvedBombType = rawBombType === 'standard' ? 'REGULAR' : rawBombType;
 
         const isGhost = Boolean(sb.isGhostBomb);
+        const isClusterSub = Boolean(sb.isClusterSubBomb);
         bomb.setData('id', restoredId);
+        if (sb.parentBombId !== undefined && sb.parentBombId !== null && String(sb.parentBombId).length > 0) {
+          bomb.setData('parentBombId', String(sb.parentBombId));
+        }
         bomb.setData('owner', resolvedOwner);
         if (resolvedOwner === 'enemy' && ownerEntityRef) {
           bomb.setData('enemy', ownerEntityRef);
@@ -3201,9 +3276,15 @@ export default class GameScene extends Phaser.Scene {
         }
         bomb.setData('power', resolvedPower);
         bomb.setData('type', resolvedBombType);
-        bomb.setData('isGhostBomb', isGhost);
+        bomb.setData('isGhostBomb', isGhost || isClusterSub);
+        if (isClusterSub) {
+          bomb.setData('isClusterSubBomb', true);
+        }
 
-        if (isGhost) {
+        if (isClusterSub) {
+          bomb.setScale?.(0.72, 0.72);
+          bomb.setTint(0xe879f9);
+        } else if (isGhost) {
           bomb.setTint(0x00ffff);
           bomb.setAlpha(0.8);
         } else if (resolvedOwner === 'enemy') {
@@ -3846,6 +3927,12 @@ export default class GameScene extends Phaser.Scene {
           const dataOwner = typeof bomb.getData === 'function' ? (bomb.getData('owner') as string | undefined) : undefined;
           const dataType = typeof bomb.getData === 'function' ? (bomb.getData('type') as string | undefined) : undefined;
           const dataGhost = typeof bomb.getData === 'function' ? Boolean(bomb.getData('isGhostBomb')) : false;
+          const dataClusterSub =
+            typeof bomb.getData === 'function' ? Boolean(bomb.getData('isClusterSubBomb')) : false;
+          const dataParentBombId =
+            typeof bomb.getData === 'function'
+              ? (bomb.getData('parentBombId') as string | number | undefined)
+              : undefined;
           const dataEnemyOwner =
             typeof bomb.getData === 'function'
               ? (bomb.getData('enemy') as Phaser.GameObjects.GameObject | undefined)
@@ -3900,6 +3987,13 @@ export default class GameScene extends Phaser.Scene {
             owner: (bomb.owner || dataOwner || 'player') as SerializedBomb['owner'],
             bombType: (bomb.bombType || dataType || 'standard') as SerializedBomb['bombType'],
             ...(dataGhost ? { isGhostBomb: true } : {}),
+            ...(dataClusterSub ? { isClusterSubBomb: true } : {}),
+            ...(dataParentBombId !== undefined &&
+            dataParentBombId !== null &&
+            dataParentBombId !== (bomb as unknown) &&
+            String(dataParentBombId).length > 0
+              ? { parentBombId: dataParentBombId }
+              : {}),
             ...(ownerEntityId ? { ownerEntityId } : {}),
             ...(isLandmine
               ? landmineArmed
@@ -3990,6 +4084,11 @@ export default class GameScene extends Phaser.Scene {
               : 0;
           const materializeRemMs =
             ent instanceof GhostEnemy ? ent.getRemainingMaterializeMs() : 0;
+          const ghostDashCdMs = ent instanceof GhostEnemy ? ent.getDashCooldownMs() : 0;
+          const ghostDashRemMs =
+            ent instanceof GhostEnemy && ent.isDashing && ent.dashRemainingMs > 0
+              ? Math.round(ent.dashRemainingMs)
+              : 0;
 
           out.push({
             id: ent.id || ent.entityId || this.getStableEntityId(ent),
@@ -4008,6 +4107,14 @@ export default class GameScene extends Phaser.Scene {
             ...(bombCdMs > 0 ? { bombCooldownMs: bombCdMs } : {}),
             ...(tradeCdMs > 0 ? { tradeCooldownMs: tradeCdMs } : {}),
             ...(materializeRemMs > 0 ? { materializeRemainingMs: materializeRemMs } : {}),
+            ...(ghostDashCdMs > 0 ? { dashCooldownMs: ghostDashCdMs } : {}),
+            ...(ghostDashRemMs > 0 && ent instanceof GhostEnemy
+              ? {
+                  dashRemainingMs: ghostDashRemMs,
+                  dashDirX: ent.dashDir.x,
+                  dashDirY: ent.dashDir.y,
+                }
+              : {}),
           });
         }
       }
@@ -6772,6 +6879,13 @@ export default class GameScene extends Phaser.Scene {
       const bRow = Math.floor(bomb.y / TILE_SIZE);
 
       if (bomb.getData('isSliding')) {
+        const bSlideBody = bomb.body as Phaser.Physics.Arcade.Body | undefined;
+        if (
+          this.isTimeFrozen &&
+          (!bSlideBody?.velocity || (bSlideBody.velocity.x === 0 && bSlideBody.velocity.y === 0))
+        ) {
+          continue;
+        }
         const dir = bomb.getData('slideDir') as { x: number; y: number };
         let currentSpeed = (bomb.getData('slideSpeed') as number) || BOMB_KICK_SPEED;
 
@@ -6985,8 +7099,8 @@ export default class GameScene extends Phaser.Scene {
           }
         }
       } else {
-        // Not sliding: check conveyor drift (PHYS-03: AABB bounds check)
-        const bBelt = this.getConveyorAt(bRow, bCol);
+        // Not sliding: check conveyor drift (PHYS-03: AABB bounds check; paused during global time freeze)
+        const bBelt = !this.isTimeFrozen ? this.getConveyorAt(bRow, bCol) : undefined;
         if (bBelt) {
           const drift = CONVEYOR_DRIFT_SPEED * (delta / 1000);
           const nextX = bomb.x + bBelt.dirX * drift;
@@ -10871,14 +10985,14 @@ export default class GameScene extends Phaser.Scene {
         this.spawnFloatingText(centerX, centerY - 25, '⚡ HYPER-FUSE (1.5s)', '#38bdf8');
       }
 
-      // Quantum Entanglement: Ghost bomb spawned at paired spire
+      // Quantum Entanglement: Ghost bomb spawned at paired spire (reclaim entanglement slot immediately if blocked)
       if (
         hazardInteraction.isEntangled &&
         hazardInteraction.ghostBombId !== undefined &&
         hazardInteraction.pairedR !== undefined &&
         hazardInteraction.pairedC !== undefined
       ) {
-        this.spawnGhostBomb(
+        const ghostSpawned = this.spawnGhostBomb(
           hazardInteraction.ghostBombId,
           bombId,
           hazardInteraction.pairedR,
@@ -10886,6 +11000,9 @@ export default class GameScene extends Phaser.Scene {
           this.bombPower,
           fuseDuration
         );
+        if (!ghostSpawned) {
+          this.dynamicHazard.releaseBombEntanglement(hazardInteraction.ghostBombId);
+        }
       }
     }
 
@@ -11072,14 +11189,14 @@ export default class GameScene extends Phaser.Scene {
     col: number,
     power: number,
     fuseMs: number
-  ): void {
+  ): boolean {
     const centerX = col * TILE_SIZE + TILE_SIZE / 2;
     const centerY = row * TILE_SIZE + TILE_SIZE / 2;
 
-    if (this.hasActiveBombAtPixel(centerX, centerY)) return;
+    if (this.hasActiveBombAtPixel(centerX, centerY)) return false;
 
     const ghostBomb = this.acquirePooledGroupSprite(this.bombs, centerX, centerY, 'bomb');
-    if (!ghostBomb) return;
+    if (!ghostBomb) return false;
     this.resetPooledBombState(ghostBomb);
     ghostBomb.setDepth(RENDER_DEPTH.BOMBS);
     (ghostBomb.body as Phaser.Physics.Arcade.Body)?.setSize(32, 32).setOffset(4, 4);
@@ -11164,6 +11281,7 @@ export default class GameScene extends Phaser.Scene {
     ghostBomb.setData('tweenChain', tweenChain);
 
     this.spawnFloatingText(centerX, centerY - 25, '✦ QUANTUM ENTANGLED', '#00ffff');
+    return true;
   }
 
   placeEnemyBomb(enemy: Phaser.GameObjects.GameObject, row: number, col: number, power: number, fuseMs: number = 2000): boolean {
@@ -11437,6 +11555,7 @@ export default class GameScene extends Phaser.Scene {
     const owner = (bomb.getData('owner') as string) || 'player';
     const bombPower = (bomb.getData('power') as number) || this.bombPower;
     const bombId = (bomb.getData('id') as string) || this.allocBombId('bomb');
+    const detonatingParentBombId = bomb.getData('parentBombId') as string | number | undefined;
     const bombType = (bomb.getData('type') as string) || 'REGULAR';
     const isClusterSub = Boolean(bomb.getData('isClusterSubBomb'));
     const isChainDetonated = Boolean(bomb.getData('isChainDetonated'));
@@ -11448,6 +11567,7 @@ export default class GameScene extends Phaser.Scene {
     const actualCol = Number.isFinite(curCol) && curCol >= 0 && curCol < COLS ? curCol : (col ?? 0);
 
     this.safeDisableSpriteBody(bomb);
+    bomb.setData('parentBombId', undefined);
     bomb.setData('isSliding', false);
     bomb.setData('isChainDetonated', false);
     bomb.setData('isClusterSubBomb', false);
@@ -11498,6 +11618,12 @@ export default class GameScene extends Phaser.Scene {
     let isPiercing = bombType === 'PIERCING_BOMB';
     const entanglementStackBase = this.scratchChainStackTop;
 
+    const hasExplicitParentLink =
+      detonatingParentBombId !== undefined &&
+      detonatingParentBombId !== null &&
+      detonatingParentBombId !== (bomb as unknown);
+    let pairedIdsRef: Array<number | string> | undefined;
+
     if (this.dynamicHazard) {
       const detResult = this.dynamicHazard.onBombDetonated(bombId, actualRow, actualCol, bombPower);
       if (detResult.overcharged) {
@@ -11508,19 +11634,55 @@ export default class GameScene extends Phaser.Scene {
         const cY = actualRow * TILE_SIZE + TILE_SIZE / 2;
         this.spawnFloatingText(cX, cY - 25, '⚡ TACHYON OVERCHARGE (+2)', '#38bdf8');
       }
-
-      // Queue synchronized entanglement partners so this bomb evaluates its own epicenter relics first
       if (detResult.pairedGhostBombIds && detResult.pairedGhostBombIds.length > 0) {
-        const allBombs = this.bombs.getChildren();
-        for (let i = 0; i < allBombs.length; i++) {
-          const b = allBombs[i] as Phaser.Physics.Arcade.Sprite;
-          if (b && b.active && b !== bomb) {
-            const bId = b.getData('id');
-            const parentId = b.getData('parentBombId');
-            if (detResult.pairedGhostBombIds.includes(bId) || (parentId && detResult.pairedGhostBombIds.includes(parentId))) {
-              this.scratchChainStack[this.scratchChainStackTop++] = b;
+        pairedIdsRef = detResult.pairedGhostBombIds;
+      }
+    }
+
+    // Queue synchronized entanglement partners (via DynamicHazard pool or persisted parentBombId)
+    if (this.bombs) {
+      const allBombs = this.bombs.getChildren();
+      for (let i = 0; i < allBombs.length; i++) {
+        const b = allBombs[i] as Phaser.Physics.Arcade.Sprite;
+        if (!b || !b.active || b === bomb) continue;
+        const bId = b.getData?.('id') as string | number | undefined;
+        const bParentId = b.getData?.('parentBombId') as string | number | undefined;
+        const hasValidBParent =
+          bParentId !== undefined && bParentId !== null && bParentId !== (b as unknown);
+
+        let isPartner = false;
+        if (
+          hasValidBParent &&
+          (bParentId === bombId ||
+            (typeof bParentId !== typeof bombId && String(bParentId) === String(bombId)))
+        ) {
+          isPartner = true;
+        } else if (
+          hasExplicitParentLink &&
+          bId !== undefined &&
+          bId !== null &&
+          (bId === detonatingParentBombId ||
+            (typeof bId !== typeof detonatingParentBombId &&
+              String(bId) === String(detonatingParentBombId)))
+        ) {
+          isPartner = true;
+        } else if (pairedIdsRef) {
+          for (let pi = 0; pi < pairedIdsRef.length; pi++) {
+            const pTarget = pairedIdsRef[pi];
+            if (
+              (bId !== undefined &&
+                (bId === pTarget || (typeof bId !== typeof pTarget && String(bId) === String(pTarget)))) ||
+              (hasValidBParent &&
+                (bParentId === pTarget ||
+                  (typeof bParentId !== typeof pTarget && String(bParentId) === String(pTarget))))
+            ) {
+              isPartner = true;
+              break;
             }
           }
+        }
+        if (isPartner) {
+          this.scratchChainStack[this.scratchChainStackTop++] = b;
         }
       }
     }
@@ -11536,6 +11698,8 @@ export default class GameScene extends Phaser.Scene {
         this.score += fDet.bonusScore;
         this.emitStatsUpdate();
       }
+    } else if (this.frostHazard) {
+      this.frostHazard.releaseCryoBomb(bombId);
     }
 
     if (this.voltHazard && this.voltHazard.state !== VoltLifecycleState.DORMANT && this.voltHazard.state !== VoltLifecycleState.DISCHARGE_COOLDOWN) {
@@ -12446,6 +12610,7 @@ export default class GameScene extends Phaser.Scene {
     exp.clearTint?.();
     exp.setDepth(RENDER_DEPTH.EXPLOSIONS);
     exp.setData('owner', owner);
+    exp.setData('bombType', 'REGULAR');
 
     // PHYS-04 & PHYS-REV-02: Inset hitbox by 2px on all sides (36x36 at offset 2,2) with invariant guard
     (exp.body as Phaser.Physics.Arcade.Body)?.setSize(36, 36).setOffset(2, 2);
@@ -12481,23 +12646,38 @@ export default class GameScene extends Phaser.Scene {
         exp.setTint(0xff7722);
       }
 
-      // Explosive bloom easing: pop in with easeOut, then rapid fade
+      // Explosive bloom easing: pop in with easeOut, then rapid fade (Zero-GC scalar alpha & transient cleanup)
       exp.setScale(0.7);
+      let expReleased = false;
+      let unregisterExp: (() => void) | undefined;
       const releaseExp = () => {
+        if (expReleased) return;
+        expReleased = true;
+        unregisterExp?.();
+        unregisterExp = undefined;
         if (exp.active) {
           this.safeDisableSpriteBody(exp);
         }
       };
-      this.tweens.add({
-        targets: exp,
-        scaleX: isCenter ? 1.35 : 1.2,
-        scaleY: isCenter ? 1.35 : 1.2,
-        alpha: { from: 1, to: 0.1 },
-        duration: 320,
-        ease: 'Quad.easeOut',
-        onComplete: releaseExp,
-        onStop: releaseExp,
-      });
+      if (this.tweens?.add) {
+        unregisterExp = this.registerTransientVfxCleanup?.(releaseExp);
+        this.tweens.add({
+          targets: exp,
+          scaleX: isCenter ? 1.35 : 1.2,
+          scaleY: isCenter ? 1.35 : 1.2,
+          alpha: 0.1,
+          duration: 320,
+          ease: 'Quad.easeOut',
+          onComplete: releaseExp,
+          onStop: releaseExp,
+        });
+      } else {
+        const cleanupTimer = this.scheduleTransientCall(320, () => {
+          exp.setData?.('expCleanupTimer', undefined);
+          releaseExp();
+        });
+        exp.setData?.('expCleanupTimer', cleanupTimer);
+      }
     }
 
     if (bombType === 'POISON_MIST') {
@@ -12902,12 +13082,18 @@ export default class GameScene extends Phaser.Scene {
     this.physics.pause();
     this.emitStatsUpdate();
 
-    this.time.delayedCall(1000, () => {
+    const triggerRestart = () => {
+      if (!this.isGameOver) return;
       this.isGameOver = false;
       this.activeBombs = 0;
       this.playerFacing = 'down';
       this.scene.restart();
-    });
+    };
+    if (this.scheduleTransientCall) {
+      this.scheduleTransientCall(1000, triggerRestart);
+    } else {
+      this.time?.delayedCall?.(1000, triggerRestart);
+    }
   }
 
   public getStats(): PlayerStats {

@@ -3152,3 +3152,23 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1150ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
 
 
+### 56) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): 고정 용량 해저드 폭탄 풀(`DynamicHazard.ghostBombPool`·`FrostHazard.cryoBombPool`·`GravityHazard.coreArrivalRecords`) 영구 누수 근절, 풀링 폭발 `bombType` 오염 차단, 사망(`playerDie`)·포털 워프 트윈 도중 이어하기/모드 전환 안전성 확보, 시간 정지 슬라이딩 폭탄·양자 얽힘·확산 자탄·`GhostEnemy` 에테르 대시 체크섬 영속화 및 오프라인 독립형 Next.js 프로덕션 빌드 확립 (Daily Auto-Maintenance: 2026-12-03 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **고정 용량(16슬롯) 해저드 폭탄 풀 무누수 회수 및 핫패스 Zero-GC 최적화 (`DynamicHazard.ts`, `FrostHazard.ts`, `SituationLog.ts`, `GameScene.ts`)**:
+       - `DynamicHazard.releaseBombEntanglement()`·`clearAllEntanglements()` 및 `FrostHazard.releaseCryoBomb()`·`clearAllCryoBombs()`를 추가하고, `placeBomb()`에서 반대편 첨탑 타일 점유로 유령 폭탄 생성이 차단(`spawnGhostBomb() === false`)될 때, `FrostHazard`가 이미 `THAW_COOLDOWN`/`DORMANT`로 전환된 직후 두 번째 동결 폭탄이 폭발할 때, 그리고 EMP 해체·코스믹 퓨전 흡수·세이브 복원(`resetPooledBombState`) 시 `ghostBombPool`·`cryoBombPool`·`GravityHazard.coreArrivalRecords` 슬롯을 즉시 100% 반납하여 16회 이후 영구 고갈되던 결함을 원천 차단.
+       - `FrostHazard.generateDiamondShockwaveTiles()` 내부 중첩 루프의 배열 리터럴 할당(`[-dcAbs, dcAbs]`)을 스칼라 오프셋 루프로 교체하고, `GameScene.createExplosionSprite()`·`spawnExplosion()`에서 이전 `ICE_BOMB` 폭발 스프라이트 재사용 시 잔류 `bombType` 오염으로 `NUCLEAR_BARRAGE` 등이 적에게 유령 빙결 기절(3초)·둔화를 가하던 버그를 `'REGULAR'` 초기화 및 스칼라 알파 트윈으로 제거. 또한 `SituationLog.emitUpdate()`에 리스너 0개 빠른 반환 가드를 추가.
+    2. **플레이어 사망(`playerDie`) 1,000ms 창 및 인플라이트 플레이어 트윈의 이어하기·모드 전환 침범 차단 (`GameScene.ts`)**:
+       - `playerDie()`의 1,000ms `scene.restart()` 예약 타이머를 세대 카운터(`runGenerationId`) 기반 `scheduleTransientCall()`로 전환하고, `onResumeRunState()` 및 `onModeChanged()`에서 `isGameOver = false` 복구, 물리 엔진 일시정지 해제(`physics.resume()` / `physics.world.resume()`), `tweens.killTweensOf(this.player)`(진행 중이던 `warpPlayer` 포털 요요 트윈의 사후 강제 텔레포트 및 피격 깜빡임 알파 오염 차단), 아이들 방향 프레임 동기화를 완결.
+    3. **확산 자탄(`isClusterSubBomb`)·양자 얽힘 쌍(`parentBombId`)·시간 정지 슬라이딩 폭탄·`GhostEnemy` 에테르 대시 체크섬 직렬화 및 복원 (`PersistenceTypes.ts`, `EnemyEntities.ts`, `GameScene.ts`)**:
+       - `SerializedBomb`에 `isClusterSubBomb`, `parentBombId`를, `SerializedEntity`에 `dashCooldownMs`, `dashRemainingMs`, `dashDirX`, `dashDirY`를 추가하고 `GhostEnemy.getDashCooldownMs()`·`restoreDashState()`를 구현하여 복원 후에도 확산 자탄 비재귀 플래그/스케일(`0.72`), 양방향 양자 얽힘 동시 기폭, `GhostEnemy` 에테르 대시 궤적이 그대로 유지되도록 보강.
+       - `setActiveBombsFrozen(frozen)` 및 `update()` 정지 가드를 개선하여 `TIME_FREEZE`·`CHRONO_FREEZE` 중 슬라이딩 폭탄 속도를 일시 동결하고 시간 정지 해제 시 원래 슬라이딩 방향·속도 벡터로 자동 재개되도록 수리.
+    4. **외부 네트워크 무의존 오프라인 안전 Next.js 프로덕션 빌드 확립 (`src/app/layout.tsx`, `src/app/globals.css`)**:
+       - `next build` 시 `fonts.googleapis.com` 외부 네트워크 연결에 의존하던 `next/font/google` 호출을 제거하고 `globals.css`의 네이티브 시스템 폰트 CSS 변수(`--font-geist-sans`, `--font-geist-mono`)로 일원화하여 오프라인·프록시·샌드박스 환경에서도 100% 결정론적으로 빌드되도록 개선.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle56_zerogc_hazard_bomb_pools_gameover_entanglement_resume.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 양자 얽힘·동결 폭탄·확산 자탄·시간 정지 슬라이딩 폭탄·`GhostEnemy` 대시·주기적 체크섬 세이브 복원 Zero-GC 카오스 소크 테스트 전수 통과 — 8개 전 씬 오브젝트 풀 `verifyInvariants() === true`, 풀 누수 `0`건).
+    - 전체 테스트 스위트: **2,451 / 2,451 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 371ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+

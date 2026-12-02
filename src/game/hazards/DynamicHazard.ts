@@ -1057,10 +1057,16 @@ export class DynamicHazard {
     for (let i = 0; i < this.ghostBombPool.length; i++) {
       const slot = this.ghostBombPool[i];
       if (slot.active) {
-        if (slot.parentBombId === bombId) {
+        if (
+          slot.parentBombId === bombId ||
+          (typeof slot.parentBombId !== typeof bombId && String(slot.parentBombId) === String(bombId))
+        ) {
           res.pairedGhostBombIds.push(slot.id);
           slot.active = false;
-        } else if (slot.id === bombId) {
+        } else if (
+          slot.id === bombId ||
+          (typeof slot.id !== typeof bombId && String(slot.id) === String(bombId))
+        ) {
           res.pairedGhostBombIds.push(slot.parentBombId);
           slot.active = false;
         }
@@ -1068,6 +1074,34 @@ export class DynamicHazard {
     }
 
     return res;
+  }
+
+  /**
+   * Releases any active Quantum Entanglement ghost-bomb pool slots matching `bombId`
+   * (either as ghost `id` or `parentBombId`) when a bomb is disarmed, absorbed, blocked from spawning, or cleared.
+   */
+  public releaseBombEntanglement(bombId: number | string): number {
+    let released = 0;
+    for (let i = 0; i < this.ghostBombPool.length; i++) {
+      const slot = this.ghostBombPool[i];
+      if (!slot.active) continue;
+      if (
+        slot.id === bombId ||
+        slot.parentBombId === bombId ||
+        (typeof slot.id !== typeof bombId && String(slot.id) === String(bombId)) ||
+        (typeof slot.parentBombId !== typeof bombId && String(slot.parentBombId) === String(bombId))
+      ) {
+        slot.active = false;
+        released++;
+      }
+    }
+    return released;
+  }
+
+  public clearAllEntanglements(): void {
+    for (let i = 0; i < this.ghostBombPool.length; i++) {
+      this.ghostBombPool[i].active = false;
+    }
   }
 
   /**

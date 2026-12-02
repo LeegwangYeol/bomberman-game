@@ -69,6 +69,8 @@ export interface SerializedBomb {
   owner: string;
   bombType: string;
   isGhostBomb?: boolean;
+  isClusterSubBomb?: boolean;
+  parentBombId?: string | number;
   ownerEntityId?: string | number;
   landmineArmed?: boolean;
   armedRemainingMs?: number;
@@ -97,6 +99,10 @@ export interface SerializedEntity {
   bombCooldownMs?: number;
   tradeCooldownMs?: number;
   materializeRemainingMs?: number;
+  dashCooldownMs?: number;
+  dashRemainingMs?: number;
+  dashDirX?: number;
+  dashDirY?: number;
 }
 
 export interface SerializedItem {

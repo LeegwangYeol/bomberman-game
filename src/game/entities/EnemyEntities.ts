@@ -1258,6 +1258,40 @@ export class GhostEnemy extends BaseEntity {
     this.overheadUI.setIntent('⚡', true);
   }
 
+  public getDashCooldownMs(): number {
+    return Number.isFinite(this.dashCooldownTimer) && this.dashCooldownTimer > 0
+      ? Math.round(this.dashCooldownTimer)
+      : 0;
+  }
+
+  public restoreDashState(
+    dashCooldownMs?: number,
+    dashRemainingMs?: number,
+    dashDirX?: number,
+    dashDirY?: number
+  ): void {
+    if (typeof dashCooldownMs === 'number' && Number.isFinite(dashCooldownMs) && dashCooldownMs >= 0) {
+      this.dashCooldownTimer = dashCooldownMs;
+    }
+    if (
+      typeof dashRemainingMs === 'number' &&
+      Number.isFinite(dashRemainingMs) &&
+      dashRemainingMs > 0
+    ) {
+      const dx = typeof dashDirX === 'number' && Number.isFinite(dashDirX) ? Math.sign(dashDirX) : 0;
+      const dy = typeof dashDirY === 'number' && Number.isFinite(dashDirY) ? Math.sign(dashDirY) : 0;
+      if (dx !== 0 || dy !== 0) {
+        this.isDashing = true;
+        this.dashRemainingMs = dashRemainingMs;
+        this.dashDir.x = dx;
+        this.dashDir.y = dy;
+        this.setAlpha(1.0);
+        this.overheadUI.setIntent('⚡', true);
+        this.setVelocity(dx * this.config.dashSpeed, dy * this.config.dashSpeed);
+      }
+    }
+  }
+
   constructor(scene: Phaser.Scene, x: number, y: number, texture: string = 'enemy') {
     super(
       scene,
