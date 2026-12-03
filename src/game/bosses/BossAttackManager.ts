@@ -70,6 +70,7 @@ export class BossAttackManager {
         maxRadius: 160,
         expansionSpeed: 200,
         damage: 1,
+        playerHit: false,
         affectedTilesBitmask: new Uint8Array(195),
       }),
       reset: (s) => {
@@ -80,6 +81,7 @@ export class BossAttackManager {
         s.maxRadius = 160;
         s.expansionSpeed = 200;
         s.damage = 1;
+        s.playerHit = false;
         s.affectedTilesBitmask.fill(0);
       },
     });
@@ -149,7 +151,8 @@ export class BossAttackManager {
     vx: number,
     vy: number,
     radius: number = 6,
-    durationMs: number = 3000
+    durationMs: number = 3000,
+    damage: number = 1
   ): BossProjectile | null {
     const p = this.projectilePool.acquire();
     if (!p) return null;
@@ -161,6 +164,7 @@ export class BossAttackManager {
     p.vx = vx;
     p.vy = vy;
     p.radius = radius;
+    p.damage = Number.isFinite(damage) && damage > 0 ? damage : 1;
     p.timerMs = durationMs;
     p.maxDurationMs = durationMs;
     return p;
@@ -173,7 +177,8 @@ export class BossAttackManager {
     originX: number,
     originY: number,
     maxRadius: number = 160,
-    speed: number = 200
+    speed: number = 200,
+    damage: number = 1
   ): BossShockwave | null {
     const s = this.shockwavePool.acquire();
     if (!s) return null;
@@ -184,6 +189,8 @@ export class BossAttackManager {
     s.currentRadius = 0;
     s.maxRadius = maxRadius;
     s.expansionSpeed = speed;
+    s.damage = Number.isFinite(damage) && damage > 0 ? damage : 1;
+    s.playerHit = false;
     return s;
   }
 
@@ -286,7 +293,7 @@ export class BossAttackManager {
       }
     }
 
-    // 2. Update Shockwaves (Zero-GC reverse indexed iteration)
+    // 2. Update Shockwaves (Zero-GC reverse indexed iteration, swept ring check & single-hit guard)
     for (let i = this.shockwavePool.activeCount - 1; i >= 0; i--) {
       const s = this.shockwavePool.getActive(i);
       if (!s) continue;
@@ -294,13 +301,18 @@ export class BossAttackManager {
         this.shockwavePool.release(s);
         continue;
       }
+      const prevRadius = s.currentRadius;
       s.currentRadius += s.expansionSpeed * dtSec;
-      if (validPlayerPos) {
+      if (validPlayerPos && !s.playerHit) {
         const dx = playerX - s.originX;
         const dy = playerY - s.originY;
         const dist = Math.hypot(dx, dy);
 
-        if (Math.abs(dist - s.currentRadius) < 14) {
+        if (
+          Math.abs(dist - s.currentRadius) < 14 ||
+          (dist >= prevRadius - 14 && dist <= s.currentRadius + 14)
+        ) {
+          s.playerHit = true;
           onPlayerHit(s.damage);
         }
       }

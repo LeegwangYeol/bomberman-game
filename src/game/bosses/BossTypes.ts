@@ -125,6 +125,7 @@ export interface BossShockwave {
   maxRadius: number;
   expansionSpeed: number;
   damage: number;
+  playerHit?: boolean;
   affectedTilesBitmask: Uint8Array; // 195 cells bitmask
 }
 

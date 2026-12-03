@@ -370,13 +370,25 @@ export default function BombermanGame() {
     const res = persistenceRef.current.importSavePackage(importInputString);
     if (res.success) {
       if (res.metaProfile) {
+        const importedPerks = res.metaProfile.perks || {};
+        const importedBonuses = PerkTreeManager.calculateAppliedBonuses(importedPerks);
+        const importedEquipped = Array.isArray(res.metaProfile.equippedRelics)
+          ? res.metaProfile.equippedRelics.slice(0, importedBonuses.maxRelicSlots)
+          : undefined;
         setCosmicEssence(res.metaProfile.cosmicEssence);
         setStarCandies(res.metaProfile.starCandies);
-        setPerks(res.metaProfile.perks || {});
-        if (res.metaProfile.equippedRelics) {
-          setEquippedRelics(res.metaProfile.equippedRelics);
+        setPerks(importedPerks);
+        if (importedEquipped) {
+          setEquippedRelics(importedEquipped);
         }
         if (phaserGameRef.current) {
+          phaserGameRef.current.events.emit('perks-updated', importedPerks);
+          if (importedEquipped) {
+            phaserGameRef.current.events.emit('relics-updated', {
+              equipped: importedEquipped,
+              maxSlots: importedBonuses.maxRelicSlots,
+            });
+          }
           phaserGameRef.current.events.emit('currencies-updated', {
             starCandies: res.metaProfile.starCandies,
             cosmicEssence: res.metaProfile.cosmicEssence,

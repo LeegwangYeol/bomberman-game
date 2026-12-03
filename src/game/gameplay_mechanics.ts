@@ -730,7 +730,8 @@ export function rollItemDrop(
   rng: (() => number) | number = Math.random,
   playerStats?: PlayerStats,
   blockType: string = 'BLOCK',
-  dropRateBonus: number = 0
+  dropRateBonus: number = 0,
+  maxBombsCap: number = MAX_BOMBS_CAP
 ): ItemType | null {
   const getRandom = typeof rng === 'function' ? rng : () => rng;
 
@@ -763,13 +764,17 @@ export function rollItemDrop(
   // Filter out items that have reached hard caps or unique unlocks (Zero-GC scratch array)
   const basePool = ITEMS_BY_TIER[tier];
   let pool = basePool;
+  const effectiveMaxBombsCap =
+    typeof maxBombsCap === 'number' && Number.isFinite(maxBombsCap) && maxBombsCap > MAX_BOMBS_CAP
+      ? Math.floor(maxBombsCap)
+      : MAX_BOMBS_CAP;
   if (playerStats) {
     scratchFilteredTierItems.length = 0;
     for (let i = 0; i < basePool.length; i++) {
       const entry = basePool[i];
       const item = entry.item;
       if (item === 'SPEED_UP' && playerStats.speed >= MAX_PLAYER_SPEED) continue;
-      if (item === 'BOMB_UP' && playerStats.maxBombs >= MAX_BOMBS_CAP) continue;
+      if (item === 'BOMB_UP' && playerStats.maxBombs >= effectiveMaxBombsCap) continue;
       if (item === 'FIRE_UP' && playerStats.bombPower >= MAX_BOMB_POWER_CAP) continue;
       if (item === 'MEGA_FIRE' && playerStats.bombPower >= MAX_BOMB_POWER_CAP) continue;
       if (item === 'KICK' && playerStats.hasKick) continue;
@@ -846,7 +851,14 @@ export function applyItemEffect(
     }
     case 'BOMB_UP': {
       const prev = stats.maxBombs;
-      stats.maxBombs = Math.min(MAX_BOMBS_CAP, stats.maxBombs + 1);
+      const perkCap = (
+        scene as { appliedPerkBonuses?: { maxBombCapacity?: number } } | undefined
+      )?.appliedPerkBonuses?.maxBombCapacity;
+      const effectiveCap =
+        typeof perkCap === 'number' && Number.isFinite(perkCap) && perkCap > MAX_BOMBS_CAP
+          ? Math.floor(perkCap)
+          : MAX_BOMBS_CAP;
+      stats.maxBombs = Math.max(prev, Math.min(effectiveCap, prev + 1));
       if (stats.itemsCollected) stats.itemsCollected.bombUp++;
       return { upgraded: stats.maxBombs > prev, label: '+BOMB!', color: def.color };
     }

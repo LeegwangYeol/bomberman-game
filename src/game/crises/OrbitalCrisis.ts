@@ -161,6 +161,13 @@ export class OrbitalCrisis extends BaseCrisis {
           this.setHazardTile(tr, tc, HazardType.KINETIC_TARGET, 0.4, 0, 0);
         }
       }
+    } else if (
+      stage === CrisisStage.RESOLVED ||
+      stage === CrisisStage.FAILED ||
+      stage === CrisisStage.INACTIVE
+    ) {
+      this.clearPendingCratersToPool();
+      OrbitalCrisisAudio.getInstance().stop();
     }
   }
 
@@ -231,9 +238,20 @@ export class OrbitalCrisis extends BaseCrisis {
     return count;
   }
 
+  private isUplinkTile(r: number, c: number): boolean {
+    for (let i = 0; i < this.uplinks.length; i++) {
+      const u = this.uplinks[i];
+      if (u.r === r && u.c === c) return true;
+    }
+    return false;
+  }
+
   public spawnKineticSalvo(immediate: boolean = false): void {
     for (let i = 0; i < OrbitalCrisis.SALVO_PATTERN.length; i++) {
       const pt = OrbitalCrisis.SALVO_PATTERN[i];
+      if (this.stage === CrisisStage.CLIMAX && this.isUplinkTile(pt.r, pt.c)) {
+        continue;
+      }
       if (!this.isPerimeter(pt.r, pt.c)) {
         if (immediate) {
           this.setHazardTile(pt.r, pt.c, HazardType.KINETIC_CRATER, 1.0, 3500, 0);

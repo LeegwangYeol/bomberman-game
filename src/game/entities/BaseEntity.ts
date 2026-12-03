@@ -122,8 +122,45 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   protected _lastEntityTimeMs: number = -1;
   private _pendingStunDurationMs: number = 0;
   private _pendingSlowDurationMs: number = 0;
+  protected baseTint: number | null = null;
+  private _hasTempDebuffTint: boolean = false;
+  private _applyingTempTint: boolean = false;
   public dropShadow?: Phaser.GameObjects.Sprite;
   public dropShadowScale: number = 1.0;
+
+  public override setTint(topLeft?: number, topRight?: number, bottomLeft?: number, bottomRight?: number): this {
+    if (!this._applyingTempTint) {
+      this.baseTint = typeof topLeft === 'number' && Number.isFinite(topLeft) ? topLeft : null;
+      this._hasTempDebuffTint = false;
+    }
+    if (typeof super.setTint === 'function') {
+      super.setTint(topLeft, topRight, bottomLeft, bottomRight);
+    }
+    return this;
+  }
+
+  public override clearTint(): this {
+    if (!this._applyingTempTint) {
+      this.baseTint = null;
+      this._hasTempDebuffTint = false;
+    }
+    if (typeof super.clearTint === 'function') {
+      super.clearTint();
+    }
+    return this;
+  }
+
+  public applyTempTint(color: number): this {
+    if (!Number.isFinite(color) || this.isDead) return this;
+    this._applyingTempTint = true;
+    try {
+      this._hasTempDebuffTint = true;
+      this.setTint(color);
+    } finally {
+      this._applyingTempTint = false;
+    }
+    return this;
+  }
 
   protected getEntityClockNow(): number {
     if (this._lastEntityTimeMs >= 0 && Number.isFinite(this._lastEntityTimeMs)) {
@@ -354,6 +391,9 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     this.setAngle(0);
     this.setAlpha(1.0);
     this.setScale(this.baseScaleX, this.baseScaleY);
+    this._applyingTempTint = false;
+    this._hasTempDebuffTint = false;
+    this.baseTint = null;
     if (typeof this.clearTint === 'function') {
       this.clearTint();
     }
@@ -626,6 +666,14 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     if (this.speedMultiplierUntilMs > 0 && currentTime >= this.speedMultiplierUntilMs) {
       this.speedMultiplier = 1.0;
       this.speedMultiplierUntilMs = 0;
+      if (this._hasTempDebuffTint) {
+        this._hasTempDebuffTint = false;
+        if (this.baseTint !== null) {
+          this.setTint(this.baseTint);
+        } else {
+          this.clearTint();
+        }
+      }
     }
 
     if (

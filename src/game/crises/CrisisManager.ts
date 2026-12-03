@@ -145,6 +145,21 @@ export class CrisisManager {
     return this;
   }
 
+  private hasAnyListener(event: string): boolean {
+    const set = this.listeners.get(event);
+    if (set && set.size > 0) return true;
+    const extEvents = this.eventEmitter?.events as
+      | { listenerCount?: (ev: string) => number; emit?: (ev: string, payload?: unknown) => void }
+      | undefined;
+    if (extEvents) {
+      if (typeof extEvents.listenerCount === 'function') {
+        return extEvents.listenerCount(event) > 0;
+      }
+      return true;
+    }
+    return false;
+  }
+
   public emit(event: string, payload?: unknown): void {
     const set = this.listeners.get(event);
     if (set) {
@@ -246,14 +261,18 @@ export class CrisisManager {
   public resolveObjective(objectiveId: string, value?: number): void {
     if (this.activeCrisis) {
       this.activeCrisis.resolveObjective(objectiveId, value);
-      this.emit('crisis-objective-resolved', { objectiveId, value });
+      if (this.hasAnyListener('crisis-objective-resolved')) {
+        this.emit('crisis-objective-resolved', { objectiveId, value });
+      }
     }
   }
 
   public handleBombBlast(r: number, c: number, radius: number = 1): void {
     if (this.activeCrisis) {
       this.activeCrisis.handleBombBlast(r, c, radius);
-      this.emit('crisis-bomb-blast', { r, c, radius });
+      if (this.hasAnyListener('crisis-bomb-blast')) {
+        this.emit('crisis-bomb-blast', { r, c, radius });
+      }
     }
   }
 
@@ -312,11 +331,13 @@ export class CrisisManager {
       if (typeof this.activeCrisis.setThreat === 'function') {
         this.activeCrisis.setThreat(value);
       }
-      const newThreat = this.getThreatMeter();
-      this.emit('crisis-threat-changed', {
-        crisisType: this.activeCrisis.id,
-        threatMeter: newThreat,
-      });
+      if (this.hasAnyListener('crisis-threat-changed')) {
+        const newThreat = this.getThreatMeter();
+        this.emit('crisis-threat-changed', {
+          crisisType: this.activeCrisis.id,
+          threatMeter: newThreat,
+        });
+      }
     }
   }
 
@@ -329,11 +350,13 @@ export class CrisisManager {
       if (typeof this.activeCrisis.adjustThreat === 'function') {
         this.activeCrisis.adjustThreat(delta);
       }
-      const newThreat = this.getThreatMeter();
-      this.emit('crisis-threat-changed', {
-        crisisType: this.activeCrisis.id,
-        threatMeter: newThreat,
-      });
+      if (this.hasAnyListener('crisis-threat-changed')) {
+        const newThreat = this.getThreatMeter();
+        this.emit('crisis-threat-changed', {
+          crisisType: this.activeCrisis.id,
+          threatMeter: newThreat,
+        });
+      }
     }
   }
 

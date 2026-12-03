@@ -146,6 +146,7 @@ export interface SerializedBossShockwaveState {
   maxRadius: number;
   expansionSpeed: number;
   damage: number;
+  playerHit?: boolean;
 }
 
 export interface SerializedBossTelegraphState {

@@ -601,7 +601,7 @@ export default class GameScene extends Phaser.Scene {
     const s = this.scratchDropStats;
     s.speed = this.playerSpeed;
     s.speedLevel = this.speedLevel;
-    s.maxBombs = this.maxBombs;
+    s.maxBombs = Math.max(BASE_MAX_BOMBS, this.maxBombs - this.crisisBonusBombSlotsApplied);
     s.activeBombs = this.activeBombs;
     s.bombPower = this.bombPower;
     s.hasKick = this.hasKick;
@@ -839,7 +839,8 @@ export default class GameScene extends Phaser.Scene {
         rng,
         this.populateScratchDropStats(),
         'CHEST',
-        this.appliedPerkBonuses?.itemDropRateBonus ?? 0
+        this.appliedPerkBonuses?.itemDropRateBonus ?? 0,
+        this.appliedPerkBonuses?.maxBombCapacity ?? MAX_BOMBS_CAP
       ) ?? 'SHIELD';
     this.collectItem(itemType, this.player.x, this.player.y);
     this.spawnFloatingText(merchant.x, merchant.y - 24, `🛒 TRADED (-${cost} ⭐)!`, '#fbbf24');
@@ -1300,6 +1301,7 @@ export default class GameScene extends Phaser.Scene {
   private readonly scratchMeteorTargetsC: Int16Array = new Int16Array(32);
   private static readonly CHRONO_TICK_DELAYS_MS: readonly number[] = Object.freeze([2000, 3000, 4000, 4500]);
   private activeStompSlowDelta: number = 0;
+  private activeStompSlowFraction: number = 0;
   private activeStompSlowTimer: Phaser.Time.TimerEvent | null = null;
   public readonly dashDecoyTarget: { x: number; y: number; active: boolean; isDead: boolean } = {
     x: 0,
@@ -1701,14 +1703,25 @@ export default class GameScene extends Phaser.Scene {
     for (const entry of this.activeMasterySpeedBonuses.values()) {
       totalActiveDelta += entry.delta;
     }
-    this.playerSpeed = Math.max(
-      70,
+    const preSlowSpeed =
       permanentBaseSpeed +
-        totalActiveDelta +
-        this.activeChronoSpeedBoost +
-        this.activeAegisSpeedBonus -
-        this.activeStompSlowDelta
-    );
+      totalActiveDelta +
+      this.activeChronoSpeedBoost +
+      this.activeAegisSpeedBonus;
+    if (this.activeStompSlowTimer !== null && this.activeStompSlowFraction > 0) {
+      const slowedSpeed = Math.max(70, preSlowSpeed * (1 - this.activeStompSlowFraction));
+      this.activeStompSlowDelta = Math.max(0, preSlowSpeed - slowedSpeed);
+      this.playerSpeed = slowedSpeed;
+    } else {
+      if (this.activeStompSlowTimer === null) {
+        this.activeStompSlowFraction = 0;
+      }
+      this.activeStompSlowDelta = Math.min(
+        Math.max(0, this.activeStompSlowDelta),
+        Math.max(0, preSlowSpeed - 70)
+      );
+      this.playerSpeed = Math.max(70, preSlowSpeed - this.activeStompSlowDelta);
+    }
   }
 
   private teardownActiveUltimateStates(): void {
@@ -1750,6 +1763,7 @@ export default class GameScene extends Phaser.Scene {
       this.activeStompSlowTimer = null;
     }
     this.activeStompSlowDelta = 0;
+    this.activeStompSlowFraction = 0;
     if (this.activeChronoFreezeTimer) {
       this.activeChronoFreezeTimer.remove?.(false);
       this.activeChronoFreezeTimer = null;
@@ -2264,6 +2278,7 @@ export default class GameScene extends Phaser.Scene {
     const normalized = (mode || '').toLowerCase();
     const wasGameOver = this.isGameOver;
     this.isGameOver = false;
+    this.secondWindConsumed = false;
     this.cancelModeChainTimers();
     this.teardownActiveUltimateStates();
     if (wasGameOver) {
@@ -2271,10 +2286,10 @@ export default class GameScene extends Phaser.Scene {
       if (this.physics?.world?.isPaused) {
         this.physics.world.resume();
       }
-      if (this.player) {
-        this.tweens?.killTweensOf?.(this.player);
-        this.syncPlayerIdlePoseToFacing();
-      }
+    }
+    if (this.player) {
+      this.tweens?.killTweensOf?.(this.player);
+      this.syncPlayerIdlePoseToFacing();
     }
     this.releaseAllActiveExplosions();
     this.floatingTextManager?.reset();
@@ -2388,14 +2403,16 @@ export default class GameScene extends Phaser.Scene {
     if (perks) {
       const bonuses = PerkTreeManager.calculateAppliedBonuses(perks);
       this.appliedPerkBonuses = bonuses;
-      this.secondWindConsumed = false;
       this.bindDefaultPerkManager();
       const cornerLvl = typeof perks['corner_magnet'] === 'number' ? perks['corner_magnet'] : 0;
       this.cornerSlideTolerance = bonuses.cornerSlideTolerance || (cornerLvl === 1 ? 11 : cornerLvl >= 2 ? 14 : 8);
       const bouncy = typeof perks['bouncy_soles'] === 'number' ? perks['bouncy_soles'] : 0;
-      if (bouncy > 0 || bonuses.baseSpeedBonus > 0) {
-        this.baseSpeedBonus = bonuses.baseSpeedBonus || Math.min(3, bouncy) * 10;
-      }
+      this.baseSpeedBonus =
+        bonuses.baseSpeedBonus > 0
+          ? bonuses.baseSpeedBonus
+          : bouncy > 0
+            ? Math.min(3, bouncy) * 10
+            : 0;
       const sugar = typeof perks['sugar_coating'] === 'number' ? perks['sugar_coating'] : 0;
       if (sugar > 0 || bonuses.startingShields > 0) {
         this.shieldCharges = Math.max(this.shieldCharges, bonuses.startingShields || Math.min(2, sugar));
@@ -2405,11 +2422,26 @@ export default class GameScene extends Phaser.Scene {
       if (bonuses.extraHeartContainer > 0 && this.itemsCollectedTotal === 0) {
         this.extraLives = Math.max(this.extraLives, bonuses.extraHeartContainer);
       }
-      if (bonuses.startingBlastRadiusBonus > 0) {
-        this.bombPower = Math.min(MAX_BOMB_POWER_CAP, BASE_BOMB_POWER + bonuses.startingBlastRadiusBonus);
-      }
+      const fireUpCollected = this.itemsCollected?.fireUp ?? 0;
+      const perkMinBombPower = Math.min(
+        MAX_BOMB_POWER_CAP,
+        BASE_BOMB_POWER + (bonuses.startingBlastRadiusBonus > 0 ? bonuses.startingBlastRadiusBonus : 0) + fireUpCollected
+      );
+      this.bombPower =
+        this.itemsCollectedTotal > 0
+          ? Math.max(this.bombPower, perkMinBombPower)
+          : perkMinBombPower;
+      const effectiveBombCap =
+        bonuses.maxBombCapacity > MAX_BOMBS_CAP
+          ? Math.min(9, Math.floor(bonuses.maxBombCapacity))
+          : MAX_BOMBS_CAP;
+      const permanentMaxBombs = Math.max(BASE_MAX_BOMBS, this.maxBombs - this.crisisBonusBombSlotsApplied);
       if (bonuses.maxBombCapacity > 6) {
-        this.maxBombs = Math.min(MAX_BOMBS_CAP, bonuses.maxBombCapacity);
+        this.maxBombs = Math.max(permanentMaxBombs, effectiveBombCap) + this.crisisBonusBombSlotsApplied;
+      } else if (this.itemsCollectedTotal === 0 && (this.itemsCollected?.bombUp ?? 0) === 0) {
+        this.maxBombs = BASE_MAX_BOMBS + this.crisisBonusBombSlotsApplied;
+      } else if (permanentMaxBombs > effectiveBombCap) {
+        this.maxBombs = effectiveBombCap + this.crisisBonusBombSlotsApplied;
       }
       if (this.relicManager) {
         this.relicManager.setMaxSlots(bonuses.maxRelicSlots);
@@ -3637,6 +3669,7 @@ export default class GameScene extends Phaser.Scene {
                   ? Math.min(maxR, ssw.currentRadius)
                   : 0;
               sw.damage = typeof ssw.damage === 'number' && Number.isFinite(ssw.damage) ? ssw.damage : 1;
+              sw.playerHit = Boolean(ssw.playerHit);
             }
           }
           if (Array.isArray(sb.bossTelegraphs)) {
@@ -3898,6 +3931,9 @@ export default class GameScene extends Phaser.Scene {
           this.bossHUD.setHp(this.activeBoss.currentHp);
           this.bossHUD.setBossState(this.activeBoss.bossState);
           this.bossHUD.setEnrageGauge(this.activeBoss.enrageGauge);
+          if (this.activeBoss.bossState === BossState.STUNNED && this.activeBoss.stunTimerMs > 0) {
+            this.bossHUD.triggerStun(this.activeBoss.stunTimerMs / 1000, '⚡ Boss Stunned!');
+          }
         }
       }
     } else if (state.activeBoss === null && this.activeBoss) {
@@ -4192,6 +4228,7 @@ export default class GameScene extends Phaser.Scene {
                       maxRadius: sw.maxRadius,
                       expansionSpeed: sw.expansionSpeed,
                       damage: sw.damage,
+                      ...(sw.playerHit ? { playerHit: true } : {}),
                     });
                   }
                 }
@@ -4513,6 +4550,7 @@ export default class GameScene extends Phaser.Scene {
       this.activeStompSlowTimer = null;
     }
     this.activeStompSlowDelta = 0;
+    this.activeStompSlowFraction = 0;
     this.bossHitBombIds.clear();
     this.nextBombUid = 0;
     this.secondWindConsumed = false;
@@ -4781,6 +4819,7 @@ export default class GameScene extends Phaser.Scene {
       this.activeStompSlowTimer = null;
     }
     this.activeStompSlowDelta = 0;
+    this.activeStompSlowFraction = 0;
     this.bossHitBombIds.clear();
     this.nextBombUid = 0;
     this.secondWindConsumed = false;
@@ -5245,7 +5284,7 @@ export default class GameScene extends Phaser.Scene {
     this.activeBombs = 0;
     this.maxBombs =
       this.appliedPerkBonuses && this.appliedPerkBonuses.maxBombCapacity > 6
-        ? Math.min(MAX_BOMBS_CAP, this.appliedPerkBonuses.maxBombCapacity)
+        ? Math.min(9, Math.max(MAX_BOMBS_CAP, Math.floor(this.appliedPerkBonuses.maxBombCapacity)))
         : BASE_MAX_BOMBS;
     this.bombPower =
       this.appliedPerkBonuses && this.appliedPerkBonuses.startingBlastRadiusBonus > 0
@@ -5326,6 +5365,7 @@ export default class GameScene extends Phaser.Scene {
       this.activeStompSlowTimer = null;
     }
     this.activeStompSlowDelta = 0;
+    this.activeStompSlowFraction = 0;
     this.bossHitBombIds.clear();
     this.nextBombUid = 0;
     this.statsTimerAccumulator = 0;
@@ -6485,6 +6525,16 @@ export default class GameScene extends Phaser.Scene {
     }
     this.bossHitBombIds.clear();
     if (this.activeBoss) {
+      const dismissedBoss = this.activeBoss;
+      if (this.enemies && typeof this.enemies.getChildren === 'function') {
+        const enemyList = this.enemies.getChildren();
+        for (let ei = 0; ei < enemyList.length; ei++) {
+          const ent = enemyList[ei] as unknown as BaseEntity | undefined;
+          if (ent && (ent.bossOwnerRef as unknown) === (dismissedBoss as unknown)) {
+            ent.bossOwnerRef = null;
+          }
+        }
+      }
       if (typeof (this.activeBoss as unknown as { destroy?: () => void }).destroy === 'function') {
         (this.activeBoss as unknown as { destroy: () => void }).destroy();
       }
@@ -9208,9 +9258,16 @@ export default class GameScene extends Phaser.Scene {
       }
     }
 
-    // If Void Devourer Avatar is active in Climax stage, render Avatar boss visual
+    // If Void Devourer Avatar is active in Outbreak/Climax stage, render Avatar boss visual
     const activeCrisis = this.crisisManager.getActiveCrisis();
-    if (activeCrisis && 'avatarSpawned' in activeCrisis && (activeCrisis as { avatarSpawned: boolean }).avatarSpawned) {
+    const activeCrisisStage = activeCrisis?.getStage();
+    if (
+      activeCrisis &&
+      (activeCrisisStage === CrisisStage.OUTBREAK || activeCrisisStage === CrisisStage.CLIMAX) &&
+      'avatarSpawned' in activeCrisis &&
+      (activeCrisis as { avatarSpawned: boolean; avatarHp?: number }).avatarSpawned &&
+      ((activeCrisis as { avatarHp?: number }).avatarHp ?? 1) > 0
+    ) {
       const ax = 7 * TILE_SIZE + TILE_SIZE / 2;
       const ay = 6 * TILE_SIZE + TILE_SIZE / 2;
       const pulse = 0.8 + 0.2 * Math.sin(time / 160);
@@ -10974,6 +11031,9 @@ export default class GameScene extends Phaser.Scene {
     const baseFuseMs =
       fuseReductionRatio > 0 ? Math.max(800, Math.round(2000 * (1 - fuseReductionRatio))) : 2000;
     let fuseDuration = baseFuseMs;
+    let entangledGhostId: number | string | undefined;
+    let entangledPairedR: number | undefined;
+    let entangledPairedC: number | undefined;
     if (this.dynamicHazard) {
       const hazardInteraction = this.dynamicHazard.onBombPlaced(bombId, row, col, this.bombPower, baseFuseMs);
       fuseDuration = hazardInteraction.modifiedFuseMs;
@@ -10985,24 +11045,15 @@ export default class GameScene extends Phaser.Scene {
         this.spawnFloatingText(centerX, centerY - 25, '⚡ HYPER-FUSE (1.5s)', '#38bdf8');
       }
 
-      // Quantum Entanglement: Ghost bomb spawned at paired spire (reclaim entanglement slot immediately if blocked)
       if (
         hazardInteraction.isEntangled &&
         hazardInteraction.ghostBombId !== undefined &&
         hazardInteraction.pairedR !== undefined &&
         hazardInteraction.pairedC !== undefined
       ) {
-        const ghostSpawned = this.spawnGhostBomb(
-          hazardInteraction.ghostBombId,
-          bombId,
-          hazardInteraction.pairedR,
-          hazardInteraction.pairedC,
-          this.bombPower,
-          fuseDuration
-        );
-        if (!ghostSpawned) {
-          this.dynamicHazard.releaseBombEntanglement(hazardInteraction.ghostBombId);
-        }
+        entangledGhostId = hazardInteraction.ghostBombId;
+        entangledPairedR = hazardInteraction.pairedR;
+        entangledPairedC = hazardInteraction.pairedC;
       }
     }
 
@@ -11103,6 +11154,27 @@ export default class GameScene extends Phaser.Scene {
       bomb.setTint(0xec4899);
     }
 
+    // Quantum Entanglement: Ghost bomb spawned at paired spire with finalized fuse & bomb variant
+    if (
+      entangledGhostId !== undefined &&
+      entangledPairedR !== undefined &&
+      entangledPairedC !== undefined
+    ) {
+      const ghostSpawned = this.spawnGhostBomb(
+        entangledGhostId,
+        bombId,
+        entangledPairedR,
+        entangledPairedC,
+        this.bombPower,
+        fuseDuration,
+        this.activeBombType
+      );
+      if (!ghostSpawned) {
+        this.dynamicHazard?.releaseBombEntanglement(entangledGhostId);
+      }
+    }
+
+    const placedBombVariant = this.activeBombType;
     const scale = fuseDuration / 2000;
     // Multi-stage 4-phase asymmetric accelerating pulse tween chain with 100ms pre-detonation whiteout contraction
     const tweenChain = this.tweens.chain({
@@ -11126,7 +11198,9 @@ export default class GameScene extends Phaser.Scene {
           repeat: 1,
           ease: 'Quad.easeInOut',
           onStart: () => {
-            if (bomb.active) bomb.setTint(fuseDuration === HYPER_FUSE_MS ? 0x0284c7 : 0xff8844);
+            if (bomb.active && placedBombVariant === 'REGULAR') {
+              bomb.setTint(fuseDuration === HYPER_FUSE_MS ? 0x0284c7 : 0xff8844);
+            }
           },
         },
         // Phase 3: Critical Detonation Hyper-Pulse & Micro-Jitter (scaled)
@@ -11139,7 +11213,9 @@ export default class GameScene extends Phaser.Scene {
           repeat: 2,
           ease: 'Back.easeOut',
           onStart: () => {
-            if (bomb.active) bomb.setTint(fuseDuration === HYPER_FUSE_MS ? 0x0ea5e9 : 0xff2222);
+            if (bomb.active && placedBombVariant === 'REGULAR') {
+              bomb.setTint(fuseDuration === HYPER_FUSE_MS ? 0x0ea5e9 : 0xff2222);
+            }
           },
         },
         // Phase 4: Detonation Anticipation Gasp & Whiteout Contraction (scaled)
@@ -11188,7 +11264,8 @@ export default class GameScene extends Phaser.Scene {
     row: number,
     col: number,
     power: number,
-    fuseMs: number
+    fuseMs: number,
+    bombType: ItemType | 'REGULAR' = this.activeBombType || 'REGULAR'
   ): boolean {
     const centerX = col * TILE_SIZE + TILE_SIZE / 2;
     const centerY = row * TILE_SIZE + TILE_SIZE / 2;
@@ -11208,6 +11285,10 @@ export default class GameScene extends Phaser.Scene {
     ghostBomb.setData('parentBombId', parentBombId);
     ghostBomb.setData('owner', 'player');
     ghostBomb.setData('power', power);
+    ghostBomb.setData('type', bombType || 'REGULAR');
+    if (bombType === 'REMOTE_BOMB') {
+      ghostBomb.setData('isRemoteBomb', true);
+    }
     ghostBomb.setData('isGhostBomb', true);
 
     // Translucent cyan holographic appearance (GDD spec)
@@ -12696,7 +12777,11 @@ export default class GameScene extends Phaser.Scene {
         if (er === row && ec === col) {
           enemy.applyStun?.(3000, iceNowMs);
           enemy.applySpeedMultiplier?.(0.35, 3500, iceNowMs);
-          enemy.setTint?.(0x38bdf8);
+          if (typeof enemy.applyTempTint === 'function') {
+            enemy.applyTempTint(0x38bdf8);
+          } else {
+            enemy.setTint?.(0x38bdf8);
+          }
         }
       }
     }
@@ -12778,17 +12863,31 @@ export default class GameScene extends Phaser.Scene {
     if (this.activeStompSlowTimer) {
       this.activeStompSlowTimer.remove?.(false);
       this.activeStompSlowTimer = null;
+    }
+    if (this.activeStompSlowDelta > 0) {
       this.playerSpeed += this.activeStompSlowDelta;
       this.activeStompSlowDelta = 0;
     }
-    const targetSpeed = Math.max(70, this.playerSpeed * (1 - clampedPct));
-    const delta = Math.max(0, this.playerSpeed - targetSpeed);
-    this.activeStompSlowDelta = delta;
+    this.activeStompSlowFraction = 0;
+    const permBaseSpeed = this.getPermanentBaseSpeed();
+    let totalActiveDelta = 0;
+    for (const entry of this.activeMasterySpeedBonuses.values()) {
+      totalActiveDelta += entry.delta;
+    }
+    const preSlowSpeed =
+      permBaseSpeed +
+      totalActiveDelta +
+      this.activeChronoSpeedBoost +
+      this.activeAegisSpeedBonus;
+    const targetSpeed = Math.max(70, preSlowSpeed * (1 - clampedPct));
+    this.activeStompSlowDelta = Math.max(0, preSlowSpeed - targetSpeed);
+    this.activeStompSlowFraction = clampedPct;
     this.playerSpeed = targetSpeed;
     if (this.time?.delayedCall) {
       this.activeStompSlowTimer = this.time.delayedCall(durationMs, () => {
         const curBaseSpeed = this.getPermanentBaseSpeed();
         this.activeStompSlowDelta = 0;
+        this.activeStompSlowFraction = 0;
         this.activeStompSlowTimer = null;
         this.recomputeEffectivePlayerSpeed(curBaseSpeed);
       });
@@ -12876,7 +12975,8 @@ export default class GameScene extends Phaser.Scene {
       Math.random,
       this.populateScratchDropStats(),
       isChest ? 'CHEST' : 'BLOCK',
-      this.appliedPerkBonuses?.itemDropRateBonus ?? 0
+      this.appliedPerkBonuses?.itemDropRateBonus ?? 0,
+      this.appliedPerkBonuses?.maxBombCapacity ?? MAX_BOMBS_CAP
     );
     if (droppedItem) {
       this.spawnItem(row, col, droppedItem);
@@ -14044,10 +14144,10 @@ export default class GameScene extends Phaser.Scene {
     currentStats.speed = permBaseSpeed;
     const result = applyItemEffect(type, currentStats, this);
 
-    // Sync instance variables without baking transient speed modifiers into permanent base speed
+    // Sync instance variables without baking transient speed or crisis bomb-slot modifiers into permanent stats
     this.recomputeEffectivePlayerSpeed(currentStats.speed);
     this.speedLevel = currentStats.speedLevel;
-    this.maxBombs = currentStats.maxBombs;
+    this.maxBombs = currentStats.maxBombs + this.crisisBonusBombSlotsApplied;
     this.bombPower = currentStats.bombPower;
     this.hasKick = currentStats.hasKick;
     this.hasShield = currentStats.hasShield;

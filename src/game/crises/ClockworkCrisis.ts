@@ -47,6 +47,7 @@ export class ClockworkCrisis extends BaseCrisis {
   public empWarningMs: number = 2500;
   public isEmpWarningActive: boolean = false;
   public totalEmpPulsesFired: number = 0;
+  public empPulseRestoreRemainingMs: number = 0;
 
   // Dynamo Overload tracking
   public conduits: DynamoConduit[] = [];
@@ -114,10 +115,58 @@ export class ClockworkCrisis extends BaseCrisis {
     }
   }
 
+  public isDynamoConduit(r: number, c: number): boolean {
+    for (let i = 0; i < this.conduits.length; i++) {
+      const conduit = this.conduits[i];
+      if (conduit.r === r && conduit.c === c) return true;
+    }
+    return false;
+  }
+
+  private restoreConveyorsAndConduits(): void {
+    if (this.stage !== CrisisStage.OUTBREAK && this.stage !== CrisisStage.CLIMAX) return;
+    for (let c = 1; c < COLS - 1; c++) {
+      if (this.stage === CrisisStage.CLIMAX && this.isDynamoConduit(ClockworkCrisis.CONVEYOR_ROW, c)) {
+        continue;
+      }
+      if (!this.isPillar(ClockworkCrisis.CONVEYOR_ROW, c)) {
+        const existing = this.getHazardAt(ClockworkCrisis.CONVEYOR_ROW, c);
+        if (!existing || existing.type === HazardType.NONE || existing.type === HazardType.EMP_PULSE) {
+          this.setHazardTile(ClockworkCrisis.CONVEYOR_ROW, c, HazardType.CONVEYOR_BELT, 0.7, 0, 1);
+        }
+      }
+    }
+    for (let r = 1; r < ROWS - 1; r++) {
+      if (this.stage === CrisisStage.CLIMAX && this.isDynamoConduit(r, ClockworkCrisis.CONVEYOR_COL)) {
+        continue;
+      }
+      if (!this.isPillar(r, ClockworkCrisis.CONVEYOR_COL)) {
+        const existing = this.getHazardAt(r, ClockworkCrisis.CONVEYOR_COL);
+        if (!existing || existing.type === HazardType.NONE || existing.type === HazardType.EMP_PULSE) {
+          this.setHazardTile(r, ClockworkCrisis.CONVEYOR_COL, HazardType.CONVEYOR_BELT, 0.7, 0, 2);
+        }
+      }
+    }
+    if (this.stage === CrisisStage.CLIMAX) {
+      for (let i = 0; i < this.conduits.length; i++) {
+        const conduit = this.conduits[i];
+        this.setHazardTile(
+          conduit.r,
+          conduit.c,
+          HazardType.DYNAMO_CONDUIT,
+          conduit.isHit ? 1.0 : 0.9,
+          0,
+          conduit.isHit ? 1 : 0
+        );
+      }
+    }
+  }
+
   protected onInit(): void {
     this.empTimerMs = 0;
     this.isEmpWarningActive = false;
     this.totalEmpPulsesFired = 0;
+    this.empPulseRestoreRemainingMs = 0;
     this.bonusBombSlotsGranted = false;
     this.isOverloadWindowActive = false;
     this.overloadWindowTimerMs = 0;
@@ -182,6 +231,17 @@ export class ClockworkCrisis extends BaseCrisis {
         const conduit = this.conduits[i];
         this.setHazardTile(conduit.r, conduit.c, HazardType.DYNAMO_CONDUIT, 0.9, 0, 0);
       }
+    } else if (
+      stage === CrisisStage.RESOLVED ||
+      stage === CrisisStage.FAILED ||
+      stage === CrisisStage.INACTIVE
+    ) {
+      this.bonusBombSlotsGranted = false;
+      this.isEmpWarningActive = false;
+      this.isOverloadWindowActive = false;
+      this.overloadWindowTimerMs = 0;
+      this.empPulseRestoreRemainingMs = 0;
+      ClockworkCrisisAudio.getInstance().stop();
     }
   }
 
@@ -192,8 +252,15 @@ export class ClockworkCrisis extends BaseCrisis {
       ClockworkCrisisAudio.getInstance().playMetronomeTick(progress);
     }
 
-    // 1. EMP pulse loop in Outbreak & Climax
+    // 1. EMP pulse loop & post-EMP conveyor/conduit restoration in Outbreak & Climax
     if (this.stage === CrisisStage.OUTBREAK || this.stage === CrisisStage.CLIMAX) {
+      if (this.empPulseRestoreRemainingMs > 0) {
+        this.empPulseRestoreRemainingMs = Math.max(0, this.empPulseRestoreRemainingMs - deltaMs);
+        if (this.empPulseRestoreRemainingMs <= 0) {
+          this.restoreConveyorsAndConduits();
+        }
+      }
+
       this.empTimerMs += deltaMs;
 
       if (!this.isEmpWarningActive && this.empTimerMs >= this.empIntervalMs - this.empWarningMs) {
@@ -241,13 +308,20 @@ export class ClockworkCrisis extends BaseCrisis {
       2000
     );
 
-    // Pulse visual effect along Row 6 & Col 7
+    // Pulse visual effect along Row 6 & Col 7 while preserving active Climax Dynamo Conduits
     for (let c = 1; c < COLS - 1; c++) {
+      if (this.stage === CrisisStage.CLIMAX && this.isDynamoConduit(ClockworkCrisis.CONVEYOR_ROW, c)) {
+        continue;
+      }
       this.setHazardTile(ClockworkCrisis.CONVEYOR_ROW, c, HazardType.EMP_PULSE, 1.0, 400, 0);
     }
     for (let r = 1; r < ROWS - 1; r++) {
+      if (this.stage === CrisisStage.CLIMAX && this.isDynamoConduit(r, ClockworkCrisis.CONVEYOR_COL)) {
+        continue;
+      }
       this.setHazardTile(r, ClockworkCrisis.CONVEYOR_COL, HazardType.EMP_PULSE, 1.0, 400, 0);
     }
+    this.empPulseRestoreRemainingMs = 400;
   }
 
   private static readonly EMP_DETONATE_RESULT: { action: 'detonate' | 'disarm'; refundSlot: boolean } =
@@ -371,6 +445,7 @@ export class ClockworkCrisis extends BaseCrisis {
       empTimerMs: this.empTimerMs,
       isEmpWarningActive: this.isEmpWarningActive,
       totalEmpPulsesFired: this.totalEmpPulsesFired,
+      empPulseRestoreRemainingMs: this.empPulseRestoreRemainingMs,
       overloadWindowTimerMs: this.overloadWindowTimerMs,
       isOverloadWindowActive: this.isOverloadWindowActive,
       bonusBombSlotsGranted: this.bonusBombSlotsGranted,
@@ -392,6 +467,10 @@ export class ClockworkCrisis extends BaseCrisis {
     this.totalEmpPulsesFired =
       typeof extra.totalEmpPulsesFired === 'number' && Number.isFinite(extra.totalEmpPulsesFired)
         ? Math.max(0, Math.floor(extra.totalEmpPulsesFired))
+        : 0;
+    this.empPulseRestoreRemainingMs =
+      typeof extra.empPulseRestoreRemainingMs === 'number' && Number.isFinite(extra.empPulseRestoreRemainingMs)
+        ? Math.max(0, extra.empPulseRestoreRemainingMs)
         : 0;
     this.overloadWindowTimerMs =
       typeof extra.overloadWindowTimerMs === 'number' && Number.isFinite(extra.overloadWindowTimerMs)
@@ -429,6 +508,7 @@ export class ClockworkCrisis extends BaseCrisis {
     this.empTimerMs = 0;
     this.isEmpWarningActive = false;
     this.totalEmpPulsesFired = 0;
+    this.empPulseRestoreRemainingMs = 0;
     this.bonusBombSlotsGranted = false;
     this.isOverloadWindowActive = false;
     this.overloadWindowTimerMs = 0;

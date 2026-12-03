@@ -3172,3 +3172,26 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 371ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
 
 
+### 57) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): `CrisisManager` 무리스너 Zero-GC 이벤트 가드·`OrbitalCrisis` 크레이터 풀 회수·`ClockworkCrisis` 400ms EMP 도관/컨베이어 자동 복원, `BossShockwave` 스윕 단일 타격 및 체크섬 영속화, 플레이어 이동속도 바닥값(70 px/s) 래칫 방지, 시계태엽 임시 폭탄 슬롯·중도 퍽 상점 악용 차단, 양자 얽힘 특수 폭탄 복제 및 생존 적 `ICE_BOMB` 해동 틴트 복구 완결 (Daily Auto-Maintenance: 2026-12-04 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **핫패스 Zero-GC 이벤트 가드, 위기 오브젝트 풀 회수 및 시계태엽 EMP 타일 복원 (`CrisisManager.ts`, `ClockworkCrisis.ts`, `OrbitalCrisis.ts`, `GameScene.ts`)**:
+       - `CrisisManager`에 `hasAnyListener(event)` 가드를 도입하여 리스너가 없을 때 `handleBombBlast()`, `resolveObjective()`, `setThreat()`, `adjustThreat()` 호출마다 발생하던 일회성 페이로드 객체 할당을 100% 제거.
+       - `ClockworkCrisis.fireEmpPulse()` 발동 시 클라이맥스 4대 다이나모 도관(`DYNAMO_CONDUIT`: `(5,7), (7,7), (6,6), (6,8)`) 및 충전 상태를 보존하고, 400ms `EMP_PULSE` 만료 즉시 `empPulseRestoreRemainingMs` 틱으로 6행·7열 `CONVEYOR_BELT` 타일을 무결점 복원하며, 위기 종료(`RESOLVED`/`FAILED`/`INACTIVE`) 시 잔류 플래그 정리 및 오디오 정지 보장.
+       - `OrbitalCrisis` 종료 시 대기 중이던 `pendingCraters`를 `craterPool`로 전량 회수하고 `OrbitalCrisisAudio`를 정지하며, 격파된 `VoidCrisis` 아바타(`avatarHp <= 0` 또는 `RESOLVED`/`FAILED`)가 경기장 중앙에 유령 그래픽으로 남지 않도록 `renderCrisisHazards()` 렌더링 가드 추가(`avatarSpawned` 계약은 그대로 보존).
+    2. **보스 충격파(`BossShockwave`) 스윕 단일 피격·체크섬 직렬화·`BossHUD` 기절 복원 및 `dismissBoss` 참조 해제 (`BossTypes.ts`, `BossAttackManager.ts`, `PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `BossAttackManager.update()`의 충격파 판정을 `playerHit` 단일 타격 가드가 결합된 스윕 구간 교차 검사(`prevRadius - 14` ~ `currentRadius + 14`)로 고도화하여 다중 프레임 연속 쉴드 증발 및 프레임 드랍 시 터널링 누락을 동시에 해결하고 `spawnProjectile`/`spawnShockwave` 커스텀 대미지 인자를 정식 반영.
+       - `SerializedBossShockwaveState`에 `playerHit`을 영속화하여 이어하기 직후 중복 피격을 차단하고, `STUNNED` 보스 복원 시 `BossHUD.triggerStun(...)` 동기화 및 `dismissBoss()` 시 생존 미니언(`MiniSplitterEnemy`)의 `bossOwnerRef` 참조를 즉시 해제.
+    3. **플레이어 속도 바닥값(`70 px/s`) 영구 가속 래칫 근절, 시계태엽 `+3` 임시 폭탄 슬롯 분리 및 중도 퍽 악용 차단 (`gameplay_mechanics.ts`, `BombermanGame.tsx`, `GameScene.ts`)**:
+       - `activeStompSlowFraction`을 추적하여 `AEGIS_OVERDRIVE`·`CHRONO_FREEZE`·해저드 마스터리 가속 도중 강한 둔화로 `70 px/s` 바닥값에 클램핑된 상태에서 가속 버프가 먼저 만료되더라도 `getPermanentBaseSpeed()`가 영구 부풀려지지 않도록 수리.
+       - `populateScratchDropStats()` 및 `collectItem()`에서 `crisisBonusBombSlotsApplied`(`+3`) 임시 슬롯을 영구 `maxBombs`와 분리하여 시계태엽 클라이맥스 중 `BOMB_UP` 획득 시 영구 슬롯이 증발하던 버그를 해결하고, `master_confectioner` 퍽의 최대 폭탄 용량(`9`) 명세를 온전히 반영.
+       - `onPerksUpdated()`에서 중도 퍽 구매 시 `secondWindConsumed` 초기화(무한 부활 악용) 및 기획득 `FIRE_UP`/`BOMB_UP` 능력치 초기화를 방지하고, 퍽 초기화(Respec) 시 `baseSpeedBonus`가 `0`으로 복귀하도록 교정했으며, 세이브 패키지 가져오기(`BombermanGame.tsx`) 시 `perks-updated`·`relics-updated` 이벤트를 즉시 동기화하고 생존 중 모드 전환(`onModeChanged`) 시에도 진행 중인 포털 플레이어 트윈을 안전하게 정리.
+    4. **양자 얽힘 고스트 폭탄 특수 변종 복제 및 생존 적 `ICE_BOMB` 해동 시 고유 틴트 복원 (`BaseEntity.ts`, `GameScene.ts`)**:
+       - `placeBomb()` 및 `spawnGhostBomb()`에서 최종 퓨즈 시간과 특수 폭탄 타입(`ICE_BOMB`, `POISON_MIST`, `PIERCING_BOMB` 등)을 양자 얽힘 고스트 폭탄에 그대로 복제하고, 특수 폭탄 펄스 트윈 2·3단계에서 고유 변종 색상이 주황/적색으로 덮어씌워지지 않도록 보존.
+       - `BaseEntity.applyTempTint()` 및 `baseTint` 추적을 추가하여 다중 체력 적(`TankEnemy` 등)이 `ICE_BOMB` 피격 후 생존했을 때 둔화 만료(해동) 즉시 원래 아키타입 고유 틴트로 복원되도록 개선.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle57_zerogc_speed_floor_perks_crises_shockwave_entangled_variants.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 양자 얽힘 특수 폭탄·보스 충격파·시계태엽 클라이맥스·오브젝트 풀 순환 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,456 / 2,456 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 935ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
