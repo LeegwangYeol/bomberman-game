@@ -1,35 +1,35 @@
 # Bomberman Daily Evolution & Zero-GC Maintenance Report
-**Date:** 2026-12-04  
+**Date:** 2026-12-05  
 **Session:** `[세션명: 봄버맨 일일 무한 진화]`  
 **Environment:** Next.js 16.3.5 (Turbopack) | React 19.2.8 | Phaser 4.2.1 | TypeScript 5.8 | Node.js 25  
 **Authorization:** Absolute Autonomy Mode ("알아서 해" / "절대 허용")  
 **Execution Mode:** Lightweight Focused Single-Agent Auto-Maintenance (No Multi-Agent Swarm)  
-**Overall Status:** **100% PASS — ZERO-GC CRISIS & ORBITAL CRATER POOLS, SWEPT SINGLE-HIT `BossShockwave` WITH CHECKSUM PERSISTENCE, PLAYER `70 px/s` SPEED-FLOOR RATCHET IMMUNITY, CLOCKWORK `+3` BOMB SLOT & PERK SHOP ANTI-EXPLOIT ISOLATION, QUANTUM ENTANGLED SPECIAL BOMB CLONING, AND SURVIVING ENEMY `ICE_BOMB` THAW TINT RESTORATION (2,456/2,456 PASS)**
+**Overall Status:** **100% PASS — ZERO-GC `ActiveBuff` & `MasterySpeedBonus` OBJECT POOLS, `WaveDirector` ZERO-LISTENER GUARD, `SteamToyTitanBoss` SINGLE-HIT MALLET SLAM PERSISTENCE & WALL-SAFE BOMB KNOCKBACK, QUANTUM ENTANGLED `LANDMINE`/`REMOTE_BOMB` RESUME PARITY, MID-RUN `sugar_coating` ANTI-REFILL ISOLATION, AND ENTITY DEFAULT INTENT RECOVERY (2,461/2,461 PASS)**
 
 ---
 
 ## 1. Executive Summary
 
-Executed scheduled unattended daily maintenance directly as a focused single agent across `BossTypes.ts`, `BossAttackManager.ts`, `PersistenceTypes.ts`, `BaseEntity.ts`, `CrisisManager.ts`, `ClockworkCrisis.ts`, `OrbitalCrisis.ts`, `gameplay_mechanics.ts`, `BombermanGame.tsx`, `GameScene.ts`, and `tests/daily_cycle57_zerogc_speed_floor_perks_crises_shockwave_entangled_variants.test.mjs`:
+Executed scheduled unattended daily maintenance directly as a focused single agent across `WaveDirector.ts`, `PersistenceTypes.ts`, `SteamToyTitanBoss.ts`, `BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `NeutralEntities.ts`, `gameplay_mechanics.ts`, `GameScene.ts`, and `tests/daily_cycle58_zerogc_buff_pools_titan_slam_entangled_mines_perk_shields_intents.test.mjs`:
 
-1. **Zero-GC Event Emission, Crisis Pool Reclamation & EMP Tile Restoration (`src/game/crises/CrisisManager.ts`, `ClockworkCrisis.ts`, `OrbitalCrisis.ts`, `GameScene.ts`):**
-   - **Zero-Listener Allocation Elimination:** Added `CrisisManager.hasAnyListener(event)` guards across `handleBombBlast()`, `resolveObjective()`, `setThreat()`, and `adjustThreat()`, eliminating per-blast `{ r, c, radius }` / `{ objectiveId, value }` / `{ crisisType, threatMeter }` object allocations when no listeners are attached.
-   - **Clockwork EMP Conduit & Conveyor Preservation:** Prevented `ClockworkCrisis.fireEmpPulse()` from overwriting active Climax `DYNAMO_CONDUIT` markers `(5,7), (7,7), (6,6), (6,8)` and added deterministic `empPulseRestoreRemainingMs` restoration of Row 6 & Col 7 `CONVEYOR_BELT` tiles immediately upon 400ms `EMP_PULSE` expiry (plus terminal audio/flag cleanup on `RESOLVED`/`FAILED`/`INACTIVE`).
-   - **Orbital Crater Pool Reclamation & Defeated Void Avatar Guard:** Reclaimed `OrbitalCrisis.pendingCraters` back to `craterPool` and stopped `OrbitalCrisisAudio` on `RESOLVED`/`FAILED`/`INACTIVE`, protected `UPLINK_TERMINAL` tiles during Climax salvos, and guarded `GameScene.renderCrisisHazards()` so defeated `VoidCrisis` Avatars (`avatarHp <= 0` or `RESOLVED`/`FAILED`) stop drawing residual graphics while keeping `avatarSpawned` contract intact.
+1. **Zero-GC `ActiveBuff` & `MasterySpeedBonus` Object Pooling, Overlapping Mastery Aura Preservation & `WaveDirector` Zero-Listener Guard (`src/game/GameScene.ts`, `src/game/gameplay_mechanics.ts`, `src/game/progression/WaveDirector.ts`):**
+   - Introduced pre-allocated `activeBuffPool` (`ObjectPool<ActiveBuff>`, capacity 32) and `masteryBonusPool` (`ObjectPool`, capacity 16) in `GameScene`, replacing 23 heap literal allocations across all hazard mastery bursts, environmental debuffs, save restorations, and item buff pickups (`TIME_FREEZE`, `CLOAK`, `SPEED_SURGE`) with `upsertActiveBuff(...)` and deterministic pool reclamation on expiry, cleanse (`removeBuffById`), scene reset, and shutdown.
+   - Consolidated 11 duplicated mastery visual cleanup callbacks into `restorePlayerMasteryVisuals()` so an earlier expiring mastery burst (`THERMAL_BREAK`) never wipes the active tint or translucent aura of a still-active overlapping mastery (`MAGMA_SURF` / `DISTORTION_BARRIER`).
+   - Added `WaveDirector.hasAnyListener(event)` guards across all 8 wave/crisis/boss event emission points, eliminating transient payload object allocations when running with zero attached listeners.
 
-2. **Swept Single-Hit `BossShockwave`, Checksum Persistence, `BossHUD` Stun Sync & `dismissBoss` Cleanup (`src/game/bosses/BossTypes.ts`, `BossAttackManager.ts`, `PersistenceTypes.ts`, `GameScene.ts`):**
-   - Upgraded `BossAttackManager.update()` shockwave collision to a swept ring interval check (`prevRadius - 14` to `currentRadius + 14`) gated by `BossShockwave.playerHit` (with optional custom `damage` support on `spawnProjectile` / `spawnShockwave`), preventing both multi-frame shield shredding and lag-spike tunneling.
-   - Persisted `playerHit` in `SerializedBossShockwaveState`, synced `BossHUD.triggerStun(...)` when resuming a `BossState.STUNNED` boss, and detached `ent.bossOwnerRef` from surviving `MiniSplitterEnemy` cubs in `dismissBoss()`.
+2. **`SteamToyTitanBoss` Mallet Slam Single-Hit Checksum Persistence & Cardinal Wall-Safe Single-Knockback Bomb Slide (`src/game/bosses/SteamToyTitanBoss.ts`, `src/game/persistence/PersistenceTypes.ts`, `src/game/GameScene.ts`):**
+   - Added `malletPlayerHit` and monotonic `malletSlamId` tracking on `SteamToyTitanBoss` (persisted via `SerializedBossState.malletPlayerHit` with full checksum roundtrip), ensuring a single 400ms Mallet Slam shockwave cannot multi-hit the player across frames or across save/resume.
+   - Hardened `GameScene` radial bomb knockback with per-slam `lastTitanSlamId` deduplication and cardinal neighbor passability checks (falling back to the secondary outward cardinal corridor when an adjacent interior pillar or bomb blocks the primary axis, and preventing repeated per-frame re-knocking into walls).
 
-3. **Player `70 px/s` Speed-Floor Ratchet Immunity, Clockwork Temporary Bomb Slot Isolation & Perk Shop Anti-Exploit (`src/game/gameplay_mechanics.ts`, `BombermanGame.tsx`, `GameScene.ts`):**
-   - Tracked `activeStompSlowFraction` across `applyStompSlow()` and `recomputeEffectivePlayerSpeed()` so expiring `AEGIS_OVERDRIVE`, `CHRONO_FREEZE`, or Hazard Mastery Speed Bursts while clamped at the `70 px/s` speed floor never inflate `getPermanentBaseSpeed()`.
-   - Subtracted temporary `crisisBonusBombSlotsApplied` (`+3`) in `populateScratchDropStats()` and re-applied it in `collectItem()`, preventing `ClockworkCrisis` Climax from blocking `BOMB_UP` drops or permanently stealing a bomb slot; also unlocked the full 9-bomb capacity specified by `master_confectioner`.
-   - Hardened `onPerksUpdated()` so mid-run perk purchases never reset `secondWindConsumed` (closing infinite `Second Wind` revive exploit) or wipe collected `FIRE_UP`/`BOMB_UP` upgrades, ensured perk respec resets `baseSpeedBonus` to `0`, synced `perks-updated` & `relics-updated` on save package import in `BombermanGame.tsx`, and unconditionally killed in-flight player tweens in `onModeChanged()`.
+3. **Quantum Entangled `LANDMINE` & `REMOTE_BOMB` Save/Resume Parity + Cluster Sub-Bomb Slot Integrity (`src/game/GameScene.ts`):**
+   - Added `LANDMINE` arming metadata (`isLandmine`, `landmineArmed`, `armedAtMs`) to `spawnGhostBomb()` and reordered `restoreFromSavedState` bomb variant flag restoration ahead of visual tint branching so Quantum Entangled Ghost `REMOTE_BOMB` and `LANDMINE` instances retain remote detonation and proximity trigger behavior (including `0.28` stealth alpha when armed) after save/resume.
+   - Guarded `restoreFromSavedState` with `!isClusterSub` alongside `!isGhost` when counting `activeBombs`, preventing partial/minimal cluster sub-bomb snapshots from permanently consuming player bomb slots.
 
-4. **Quantum Entangled Special Bomb Variant Cloning, Surviving Enemy `ICE_BOMB` Tint Recovery & 10,000-Frame Zero-GC Soak (`src/game/entities/BaseEntity.ts`, `GameScene.ts`, `tests/daily_cycle57_zerogc_speed_floor_perks_crises_shockwave_entangled_variants.test.mjs`):**
-   - Updated `placeBomb()` and `spawnGhostBomb()` to clone `activeBombType` and finalized `fuseDuration` onto Quantum Entangled Ghost Bombs while preserving special variant tints across Phases 2 & 3 of the bomb pulse tween chain.
-   - Added `BaseEntity.applyTempTint()` + `baseTint` tracking so multi-HP enemies surviving `ICE_BOMB` automatically restore their archetype tint once `speedMultiplierUntilMs` thaws.
-   - Added 5 permanent regression & 10,000-frame Zero-GC chaos soak tests (`Cycle 57.1`–`57.5`) verifying 100% `ObjectPool` invariants and zero capacity expansion.
+4. **Mid-Run `sugar_coating` Anti-Refill Exploit Isolation, Entity `defaultIntentGlyph` Stun/Taunt Recovery & `GummyBearBoss` Cub Isolation (`src/game/GameScene.ts`, `src/game/entities/BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `NeutralEntities.ts`):**
+   - Tracked `appliedStartingShields` and `shieldsLostThisRun` across `create()`, `playerDie()`, `onPerksUpdated()`, and save restoration so purchasing unrelated perks mid-run never refills spent `sugar_coating` shields while genuine mid-run `sugar_coating` tier upgrades (`1 -> 2`) grant only the newly unlocked `+1` delta.
+   - Added `defaultIntentGlyph` on `BaseEntity` and archetype subclasses (`TankEnemy`, `GhostEnemy`, `SplitterEnemy`, `MiniSplitterEnemy`, `MiniBomberAlly`, `PetDroneAlly`, `ShieldGuardAlly`, `MerchantNPC`, `CritterNPC`) so stun and Aegis taunt (`💢`) expirations automatically restore each entity's passive Tier-3 intent badge.
+   - Bounded `GummyBearBoss` cub relinking on save resume by `activeCubCount` (preventing unrelated `SplitterEnemy` mini-slimes from being hijacked when `activeCubCount === 0`) and restored standard `0x84cc16` lime tint on detached cubs in `dismissBoss()`.
+   - Added 5 permanent regression & 10,000-frame Zero-GC chaos soak tests (`Cycle 58.1`–`58.5`) verifying 100% `ObjectPool` invariants and zero capacity expansion.
 
 ---
 
@@ -37,8 +37,8 @@ Executed scheduled unattended daily maintenance directly as a focused single age
 
 | Metric | Target | Measured Result | Verdict |
 | :--- | :---: | :---: | :---: |
-| **Automated Test Suite (`npm test`)** | 100% Pass | **2,456 / 2,456 Passed (0 Failures, 0 Skips, +5 New Tests)** | ✅ **PASS** |
+| **Automated Test Suite (`npm test`)** | 100% Pass | **2,461 / 2,461 Passed (0 Failures, 0 Skips, +5 New Tests)** | ✅ **PASS** |
 | **TypeScript Static Check (`npx tsc --noEmit`)** | 0 Errors | **0 Errors (Exit Code 0)** | ✅ **PASS** |
 | **ESLint Quality Gate (`npm run lint`)** | 0 Errors | **0 Errors, 0 Warnings (Exit Code 0)** | ✅ **PASS** |
-| **Production Build (`npm run build`)** | Exit 0 | **Compiled Cleanly in 935ms, 4/4 Static Routes Prerendered** | ✅ **PASS** |
+| **Production Build (`npm run build`)** | Exit 0 | **Compiled Cleanly in 1137ms, 4/4 Static Routes Prerendered** | ✅ **PASS** |
 | **Delivery Quota Protection** | `[skip ci]` | **Single `[skip ci]` commit pushed to `origin/main`** | ✅ **SAFE** |

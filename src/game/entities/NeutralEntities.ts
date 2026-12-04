@@ -81,6 +81,7 @@ export class MerchantNPC extends BaseEntity {
     this.mass = 2.0;
     this.collisionRadius = 14;
     this.setTint(0xf59e0b);
+    this.defaultIntentGlyph = '🛒';
     this.overheadUI.setIntent('🛒', true);
   }
 
@@ -94,6 +95,7 @@ export class MerchantNPC extends BaseEntity {
     this.tradeCooldownMs = 0;
     this.fleePath = clearCoordPathInPlace(this.fleePath);
     this.setTint(0xf59e0b);
+    this.defaultIntentGlyph = '🛒';
     this.overheadUI.setIntent('🛒', true);
   }
 
@@ -371,6 +373,7 @@ export class CritterNPC extends BaseEntity {
     this.setTint(0xec4899);
     this.setScale(0.8, 0.8);
     applyPhysicsBodyInvariantGuard(this, 20, 20, 10, 10);
+    this.defaultIntentGlyph = '🐾';
     this.overheadUI.setIntent('🐾', true);
   }
 
@@ -382,6 +385,7 @@ export class CritterNPC extends BaseEntity {
     this.hopDirection = CARDINAL_STEP_DIRS[0];
     this.setTint(0xec4899);
     this.setScale(0.8, 0.8);
+    this.defaultIntentGlyph = '🐾';
     this.overheadUI.setIntent('🐾', true);
   }
 

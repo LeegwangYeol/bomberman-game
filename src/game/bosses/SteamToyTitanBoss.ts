@@ -64,6 +64,8 @@ export class SteamToyTitanBoss extends BaseBoss {
   public malletImpactTimerMs: number = 0;
   public malletImpactX: number = 300;
   public malletImpactY: number = 260;
+  public malletPlayerHit: boolean = false;
+  public malletSlamId: number = 0;
 
   public steamVentCooldownTimerMs: number = 6000;
   public steamVentDurationTimerMs: number = 0;
@@ -383,6 +385,7 @@ export class SteamToyTitanBoss extends BaseBoss {
     } else if (nextState === BossState.INTERMISSION) {
       this.isMalletWindingUp = false;
       this.malletImpactActive = false;
+      this.malletPlayerHit = false;
       this.isSteamVenting = false;
       this.steamVentDurationTimerMs = 0;
       for (let i = 0; i < this.preallocatedTelegraphs.length; i++) {
@@ -395,6 +398,7 @@ export class SteamToyTitanBoss extends BaseBoss {
     } else if (nextState === BossState.STUNNED) {
       this.isMalletWindingUp = false;
       this.malletImpactActive = false;
+      this.malletPlayerHit = false;
       this.gearShieldActive = false;
       this.isSteamVenting = false;
       this.steamVentDurationTimerMs = 0;
@@ -423,6 +427,7 @@ export class SteamToyTitanBoss extends BaseBoss {
   protected override onDefeated(): void {
     this.isMalletWindingUp = false;
     this.malletImpactActive = false;
+    this.malletPlayerHit = false;
     this.gearShieldActive = false;
     this.isSteamVenting = false;
     this.steamVentDurationTimerMs = 0;
@@ -470,6 +475,7 @@ export class SteamToyTitanBoss extends BaseBoss {
       this.malletImpactTimerMs -= dt;
       if (this.malletImpactTimerMs <= 0) {
         this.malletImpactActive = false;
+        this.malletPlayerHit = false;
         this.shockwavePool.releaseAll();
       }
     }
@@ -540,6 +546,8 @@ export class SteamToyTitanBoss extends BaseBoss {
    */
   public executeMalletSlam(impactX: number, impactY: number): void {
     this.malletImpactActive = true;
+    this.malletPlayerHit = false;
+    this.malletSlamId = ((this.malletSlamId ?? 0) + 1) >>> 0 || 1;
     this.malletImpactTimerMs = SteamToyTitanBoss.MALLET_SHOCKWAVE_DURATION_MS;
     this.malletImpactX = impactX;
     this.malletImpactY = impactY;
@@ -585,6 +593,7 @@ export class SteamToyTitanBoss extends BaseBoss {
     ) {
       this.isMalletWindingUp = false;
       this.malletImpactActive = false;
+      this.malletPlayerHit = false;
       this.isSteamVenting = false;
       this.steamVentDurationTimerMs = 0;
       return;
@@ -601,6 +610,7 @@ export class SteamToyTitanBoss extends BaseBoss {
 
     if (this.isMalletWindingUp && this.malletWindupTimerMs > 0) {
       this.malletImpactActive = false;
+      this.malletPlayerHit = false;
       this.populateMalletTelegraphs(safeImpactX, safeImpactY);
       const rem = Math.min(SteamToyTitanBoss.MALLET_WINDUP_MS, Math.max(1, this.malletWindupTimerMs));
       const tier: 1 | 2 | 3 = rem <= 500 ? 3 : 2;
@@ -612,6 +622,7 @@ export class SteamToyTitanBoss extends BaseBoss {
       }
     } else if (this.malletImpactActive && this.malletImpactTimerMs > 0) {
       this.isMalletWindingUp = false;
+      this.malletSlamId = ((this.malletSlamId ?? 0) + 1) >>> 0 || 1;
       const sw = this.shockwavePool.acquire();
       if (sw) {
         sw.active = true;
@@ -620,10 +631,12 @@ export class SteamToyTitanBoss extends BaseBoss {
         sw.currentRadius = SteamToyTitanBoss.MALLET_RADIUS_PX;
         sw.maxRadius = SteamToyTitanBoss.MALLET_RADIUS_PX;
         sw.damage = 1;
+        sw.playerHit = this.malletPlayerHit;
       }
     } else {
       this.isMalletWindingUp = false;
       this.malletImpactActive = false;
+      this.malletPlayerHit = false;
     }
   }
 
@@ -896,6 +909,7 @@ export class SteamToyTitanBoss extends BaseBoss {
     this.malletWindupTimerMs = 0;
     this.malletImpactActive = false;
     this.malletImpactTimerMs = 0;
+    this.malletPlayerHit = false;
     this.isSteamVenting = false;
     this.steamVentDurationTimerMs = 0;
     this.gearShieldActive = false;

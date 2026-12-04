@@ -127,6 +127,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   private _applyingTempTint: boolean = false;
   public dropShadow?: Phaser.GameObjects.Sprite;
   public dropShadowScale: number = 1.0;
+  public defaultIntentGlyph: string = '';
 
   public override setTint(topLeft?: number, topRight?: number, bottomLeft?: number, bottomRight?: number): this {
     if (!this._applyingTempTint) {
@@ -660,7 +661,11 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
 
     if (this.isStunned && currentTime >= this.stunUntil) {
       this.isStunned = false;
-      this.overheadUI.setIntent('', false);
+      if (this.defaultIntentGlyph.length > 0) {
+        this.overheadUI.setIntent(this.defaultIntentGlyph, true);
+      } else {
+        this.overheadUI.setIntent('', false);
+      }
     }
 
     if (this.speedMultiplierUntilMs > 0 && currentTime >= this.speedMultiplierUntilMs) {
@@ -682,6 +687,13 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     ) {
       this.tauntTarget = null;
       this.tauntedUntil = 0;
+      if (!this.isStunned && this.overheadUI?.intentGlyph === '💢') {
+        if (this.defaultIntentGlyph.length > 0) {
+          this.overheadUI.setIntent(this.defaultIntentGlyph, true);
+        } else {
+          this.overheadUI.setIntent('', false);
+        }
+      }
     }
 
     const body = this.body as Phaser.Physics.Arcade.Body | undefined;

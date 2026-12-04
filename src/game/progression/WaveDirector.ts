@@ -319,7 +319,9 @@ export class WaveDirector {
       mutators,
     };
 
-    this.emit('wave-started', this.currentConfig);
+    if (this.hasAnyListener('wave-started')) {
+      this.emit('wave-started', this.currentConfig);
+    }
     return this.currentConfig;
   }
 
@@ -329,8 +331,10 @@ export class WaveDirector {
   public triggerCrisis(crisisType: CrisisType): void {
     this.activeCrisisType = crisisType;
     this.crisisManager.triggerCrisis(crisisType);
-    const crisis = this.crisisManager.getActiveCrisis();
-    this.emit('crisis-triggered', { crisisType, crisis });
+    if (this.hasAnyListener('crisis-triggered')) {
+      const crisis = this.crisisManager.getActiveCrisis();
+      this.emit('crisis-triggered', { crisisType, crisis });
+    }
   }
 
   /**
@@ -339,7 +343,9 @@ export class WaveDirector {
   public spawnBoss(bossId: string, startX?: number, startY?: number): BaseBoss {
     this.dismissBoss();
     this.activeBoss = WaveDirector.createBoss(bossId, startX, startY);
-    this.emit('boss-triggered', { bossId, boss: this.activeBoss });
+    if (this.hasAnyListener('boss-triggered')) {
+      this.emit('boss-triggered', { bossId, boss: this.activeBoss });
+    }
     return this.activeBoss;
   }
 
@@ -361,19 +367,23 @@ export class WaveDirector {
       if (crisisStatus.isVictorious && crisisStatus.stage === CrisisStage.RESOLVED) {
         if (!this.hasEmittedCrisisResolved) {
           this.hasEmittedCrisisResolved = true;
-          const reward = this.crisisManager.getCrisisReward(this.activeCrisisType);
-          this.emit('crisis-resolved', {
-            crisisType: this.activeCrisisType,
-            scoreAwarded: reward.scoreAwarded,
-            relicReward: reward.relicReward,
-            starCandies: reward.starCandies,
-            cosmicEssence: reward.cosmicEssence,
-          });
+          if (this.hasAnyListener('crisis-resolved')) {
+            const reward = this.crisisManager.getCrisisReward(this.activeCrisisType);
+            this.emit('crisis-resolved', {
+              crisisType: this.activeCrisisType,
+              scoreAwarded: reward.scoreAwarded,
+              relicReward: reward.relicReward,
+              starCandies: reward.starCandies,
+              cosmicEssence: reward.cosmicEssence,
+            });
+          }
         }
       } else if (crisisStatus.isDefeated && crisisStatus.stage === CrisisStage.FAILED) {
         if (!this.hasEmittedCrisisFailed) {
           this.hasEmittedCrisisFailed = true;
-          this.emit('crisis-failed', { crisisType: this.activeCrisisType });
+          if (this.hasAnyListener('crisis-failed')) {
+            this.emit('crisis-failed', { crisisType: this.activeCrisisType });
+          }
         }
       }
     }
@@ -393,7 +403,9 @@ export class WaveDirector {
       if (this.activeBoss.bossState === BossState.DEFEATED) {
         if (!this.hasEmittedBossDefeated) {
           this.hasEmittedBossDefeated = true;
-          this.emit('boss-defeated', { bossId: this.activeBoss.config.id, boss: this.activeBoss });
+          if (this.hasAnyListener('boss-defeated')) {
+            this.emit('boss-defeated', { bossId: this.activeBoss.config.id, boss: this.activeBoss });
+          }
         }
       }
     }
@@ -428,14 +440,18 @@ export class WaveDirector {
 
     const completedWave = this.currentWave;
     this.waveState = WaveState.CLEARED;
-    this.emit('wave-completed', { wave: completedWave, type: this.waveType });
+    if (this.hasAnyListener('wave-completed')) {
+      this.emit('wave-completed', { wave: completedWave, type: this.waveType });
+    }
 
     this.currentWave++;
   }
 
   public failWave(reason: string = 'Player Defeated'): void {
     this.waveState = WaveState.FAILED;
-    this.emit('wave-failed', { wave: this.currentWave, reason });
+    if (this.hasAnyListener('wave-failed')) {
+      this.emit('wave-failed', { wave: this.currentWave, reason });
+    }
   }
 
   public dismissBoss(): void {
@@ -508,6 +524,11 @@ export class WaveDirector {
         this.listeners.delete(event);
       }
     }
+  }
+
+  public hasAnyListener(event: string): boolean {
+    const set = this.listeners.get(event);
+    return Boolean(set && set.size > 0);
   }
 
   private emit(event: string, data?: unknown): void {

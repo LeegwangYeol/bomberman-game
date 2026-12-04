@@ -3195,3 +3195,25 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - 전체 테스트 스위트: **2,456 / 2,456 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 935ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
 
+
+### 58) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): `activeBuffPool`·`masteryBonusPool` Zero-GC 오브젝트 풀링·중첩 마스터리 오라 보존·`WaveDirector` 무리스너 가드, `SteamToyTitanBoss` 망치 충격파 단일 타격 체크섬 영속화 및 기둥/벽면 안전 폭탄 넉백, 양자 얽힘 `LANDMINE`·`REMOTE_BOMB` 복원 패리티, 중도 퍽 `sugar_coating` 무료 쉴드 충전 악용 차단 및 기절·도발 해제 시 엔티티 고유 인텐트 배지 복원 완결 (Daily Auto-Maintenance: 2026-12-05 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **`ActiveBuff`·`MasterySpeedBonus` Zero-GC 오브젝트 풀링, 중첩 마스터리 오라 보존 및 `WaveDirector` 무리스너 이벤트 가드 (`GameScene.ts`, `gameplay_mechanics.ts`, `WaveDirector.ts`)**:
+       - `GameScene`에 고정 용량 `activeBuffPool`(`capacity: 32`) 및 `masteryBonusPool`(`capacity: 16`)을 도입하고 `upsertActiveBuff()` 헬퍼로 해저드 마스터리·환경 디버프·세이브 복원·아이템 버프(`TIME_FREEZE`, `CLOAK`, `SPEED_SURGE`) 총 23개 지점의 런타임 리터럴 객체 힙 할당을 100% 제거했으며, 만료·정화(`removeBuffById`)·씬 초기화·종료 시 전 슬롯 회수를 보장.
+       - 11개 마스터리 타이머 만료 콜백을 `restorePlayerMasteryVisuals()` 단일 헬퍼로 통합하여, 선행 마스터리(`THERMAL_BREAK`) 만료 시 아직 유지 중인 후행 마스터리(`MAGMA_SURF` / `DISTORTION_BARRIER`)의 플레이어 틴트·반투명 오라가 조기 초기화되던 버그를 해결.
+       - `WaveDirector`에 `hasAnyListener(event)` 가드를 추가하여 리스너가 없을 때 8개 웨이브/위기/보스 이벤트 페이로드 객체 할당을 원천 차단.
+    2. **`SteamToyTitanBoss` 망치 충격파 단일 피격 체크섬 영속화 및 기둥/벽면 안전 단일 폭탄 넉백 (`SteamToyTitanBoss.ts`, `PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `SteamToyTitanBoss`에 `malletPlayerHit` 및 단조 증가 `malletSlamId`를 도입하고 `SerializedBossState.malletPlayerHit` 체크섬 직렬화/복원을 연결하여, 400ms 망치 충격파 지속 중 다중 프레임 중복 피격 및 이어하기 직후 재피격을 원천 차단.
+       - `GameScene` 폭탄 방사형 넉백 시 `lastTitanSlamId`로 슬램당 1회 넉백을 보장하고, 주축 방향에 고정 기둥(`TILE_WALL`)·블록·타 폭탄이 있을 때 개방된 보조 외곽 직교 통로로 안전하게 폴백하여 벽면 연속 재충돌 현상을 해결.
+    3. **양자 얽힘 `LANDMINE`·`REMOTE_BOMB` 세이브 복원 패리티 및 확산 자탄(`isClusterSubBomb`) 슬롯 누수 차단 (`GameScene.ts`)**:
+       - `spawnGhostBomb()`에 `LANDMINE` 무장 메타데이터(`isLandmine`, `landmineArmed`, `armedAtMs`)를 복제하고 `restoreFromSavedState`의 특수 폭탄 데이터 플래그 복원을 시각 틴트 분기보다 선행 배치하여 이어하기 후에도 양자 얽힘 고스트 원격폭탄·지뢰(무장 시 스텔스 알파 `0.28` 포함)가 100% 정상 작동하도록 수리.
+       - `restoreFromSavedState`에서 `activeBombs` 집계 시 `!isGhost && !isClusterSub` 이중 가드를 적용하여 `isGhostBomb` 필드가 생략된 부분 세이브에서도 확산 자탄이 플레이어 폭탄 슬롯을 영구 잠식하지 않도록 방어.
+    4. **중도 퍽 `sugar_coating` 무료 쉴드 리필 악용 차단, 기절·도발 해제 시 `defaultIntentGlyph` 복원 및 `GummyBearBoss` 미니언 분리 (`GameScene.ts`, `BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `NeutralEntities.ts`)**:
+       - `appliedStartingShields` 및 `shieldsLostThisRun`을 추적하여 전투 중 소모한 시작 쉴드가 무관한 퍽 구매 시 무료로 재충전되던 악용을 차단하고, 실제 상위 티어 업그레이드(`1 -> 2`) 시에만 순증분(`+1`)을 부여하도록 교정.
+       - `BaseEntity` 및 9종 아키타입 서브클래스에 `defaultIntentGlyph`를 도입하여 기절(`💫`) 및 이지스 도발(`💢`) 만료 시 고유 인텐트 배지(`🛡️`, `👻`, `🟢`, `🚁`, `🛒`, `🐾`)가 누락 없이 즉시 복구되도록 개선하고, `GummyBearBoss` 이어하기 시 `activeCubCount` 한도 내에서만 컵을 연결하며 `dismissBoss()` 시 분리된 컵의 기본 라임 틴트(`0x84cc16`)를 복원.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle58_zerogc_buff_pools_titan_slam_entangled_mines_perk_shields_intents.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 `activeBuffPool`·`masteryBonusPool`·타이탄 슬램·양자 얽힘 지뢰 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,461 / 2,461 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1137ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.

@@ -56,6 +56,7 @@ export class MiniBomberAlly extends BaseEntity {
     this.mass = 1.0;
     this.collisionRadius = 12;
     this.setTint(0x06b6d4);
+    this.defaultIntentGlyph = '🛡️';
     this.overheadUI.setIntent('🛡️', true);
   }
 
@@ -69,6 +70,7 @@ export class MiniBomberAlly extends BaseEntity {
     this.escapePath = clearCoordPathInPlace(this.escapePath);
     this.evadeTimeoutMs = 0;
     this.setTint(0x06b6d4);
+    this.defaultIntentGlyph = '🛡️';
     this.overheadUI.setIntent('🛡️', true);
   }
 
@@ -338,6 +340,7 @@ export class PetDroneAlly extends BaseEntity {
     this.isPhasing = true;
     this.setTint(0x38bdf8);
     this.setScale(0.75, 0.75);
+    this.defaultIntentGlyph = '🚁';
     this.overheadUI.setIntent('🚁', true);
   }
 
@@ -350,6 +353,7 @@ export class PetDroneAlly extends BaseEntity {
     this.orbitAngle = 0;
     this.setTint(0x38bdf8);
     this.setScale(0.75, 0.75);
+    this.defaultIntentGlyph = '🚁';
     this.overheadUI.setIntent('🚁', true);
   }
 
@@ -600,6 +604,7 @@ export class ShieldGuardAlly extends BaseEntity {
     this.collisionRadius = 16;
     this.setTint(0x3b82f6);
     this.setScale(1.1, 1.1);
+    this.defaultIntentGlyph = '🛡️';
     this.overheadUI.setIntent('🛡️', true);
   }
 
@@ -609,6 +614,7 @@ export class ShieldGuardAlly extends BaseEntity {
     this.tauntTimer = 4000;
     this.setTint(0x3b82f6);
     this.setScale(1.1, 1.1);
+    this.defaultIntentGlyph = '🛡️';
     this.overheadUI.setIntent('🛡️', true);
   }
 

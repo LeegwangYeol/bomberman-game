@@ -901,20 +901,37 @@ export function applyItemEffect(
       stats.hasBombPass = true;
       return { upgraded: !prev, label: 'BOMB PASS!', color: def.color };
     }
-    case 'TIME_FREEZE': {
+      case 'TIME_FREEZE': {
       const existing = findActiveBuff(stats.activeBuffs, 'TIME_FREEZE');
       if (existing) {
         existing.remainingMs = 4000;
         existing.totalMs = 4000;
       } else {
-        stats.activeBuffs.push({
-          id: 'TIME_FREEZE',
-          name: 'Time Freeze',
-          icon: '⏱️',
-          color: '#facc15',
-          remainingMs: 4000,
-          totalMs: 4000,
-        });
+        const poolHost = scene as
+          | {
+              upsertActiveBuff?: (
+                id: string,
+                name: string,
+                icon: string,
+                color: string,
+                remainingMs: number,
+                totalMs: number,
+                targetList?: ActiveBuff[]
+              ) => ActiveBuff;
+            }
+          | undefined;
+        if (poolHost && typeof poolHost.upsertActiveBuff === 'function') {
+          poolHost.upsertActiveBuff('TIME_FREEZE', 'Time Freeze', '⏱️', '#facc15', 4000, 4000, stats.activeBuffs);
+        } else {
+          stats.activeBuffs.push({
+            id: 'TIME_FREEZE',
+            name: 'Time Freeze',
+            icon: '⏱️',
+            color: '#facc15',
+            remainingMs: 4000,
+            totalMs: 4000,
+          });
+        }
       }
       if (scene && typeof scene === 'object') {
         const s = scene as {
@@ -952,14 +969,31 @@ export function applyItemEffect(
         existing.remainingMs = 6000;
         existing.totalMs = 6000;
       } else {
-        stats.activeBuffs.push({
-          id: 'CLOAK',
-          name: 'Cloak',
-          icon: '👤',
-          color: '#c084fc',
-          remainingMs: 6000,
-          totalMs: 6000,
-        });
+        const poolHost = scene as
+          | {
+              upsertActiveBuff?: (
+                id: string,
+                name: string,
+                icon: string,
+                color: string,
+                remainingMs: number,
+                totalMs: number,
+                targetList?: ActiveBuff[]
+              ) => ActiveBuff;
+            }
+          | undefined;
+        if (poolHost && typeof poolHost.upsertActiveBuff === 'function') {
+          poolHost.upsertActiveBuff('CLOAK', 'Cloak', '👤', '#c084fc', 6000, 6000, stats.activeBuffs);
+        } else {
+          stats.activeBuffs.push({
+            id: 'CLOAK',
+            name: 'Cloak',
+            icon: '👤',
+            color: '#c084fc',
+            remainingMs: 6000,
+            totalMs: 6000,
+          });
+        }
       }
       if (scene && typeof scene === 'object') {
         const s = scene as { isCloaked?: boolean; player?: { setAlpha?: (a: number) => void } };
@@ -979,14 +1013,31 @@ export function applyItemEffect(
         existing.remainingMs = 8000;
         existing.totalMs = 8000;
       } else {
-        stats.activeBuffs.push({
-          id: 'SPEED_SURGE',
-          name: 'Speed Surge',
-          icon: '⚡',
-          color: '#84cc16',
-          remainingMs: 8000,
-          totalMs: 8000,
-        });
+        const poolHost = scene as
+          | {
+              upsertActiveBuff?: (
+                id: string,
+                name: string,
+                icon: string,
+                color: string,
+                remainingMs: number,
+                totalMs: number,
+                targetList?: ActiveBuff[]
+              ) => ActiveBuff;
+            }
+          | undefined;
+        if (poolHost && typeof poolHost.upsertActiveBuff === 'function') {
+          poolHost.upsertActiveBuff('SPEED_SURGE', 'Speed Surge', '⚡', '#84cc16', 8000, 8000, stats.activeBuffs);
+        } else {
+          stats.activeBuffs.push({
+            id: 'SPEED_SURGE',
+            name: 'Speed Surge',
+            icon: '⚡',
+            color: '#84cc16',
+            remainingMs: 8000,
+            totalMs: 8000,
+          });
+        }
       }
       return { upgraded: true, label: 'SPEED SURGE (8s)!', color: def.color };
     }

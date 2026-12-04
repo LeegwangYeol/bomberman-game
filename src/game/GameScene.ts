@@ -475,6 +475,8 @@ export default class GameScene extends Phaser.Scene {
   public dashSpeedBurstMultiplier: number = 1.0;
   public appliedPerkBonuses: AppliedPerkBonuses | null = null;
   public secondWindConsumed: boolean = false;
+  private appliedStartingShields: number = 0;
+  private shieldsLostThisRun: number = 0;
   public dashStartTime: number = 0;
   public dashElapsedMs: number = 0;
   private lastFrameTimeMs: number = -1;
@@ -1592,6 +1594,7 @@ export default class GameScene extends Phaser.Scene {
       const b = this.activeBuffs[i];
       if (b.id === id) {
         removed = true;
+        this.activeBuffPool?.release(b);
       } else {
         this.activeBuffs[writeIdx++] = b;
       }
@@ -1605,6 +1608,95 @@ export default class GameScene extends Phaser.Scene {
       }
     }
     return removed;
+  }
+
+  public readonly activeBuffPool: Pooling.ObjectPool<ActiveBuff> = new Pooling.ObjectPool<ActiveBuff>({
+    capacity: 32,
+    factory: () => ({
+      id: '',
+      name: '',
+      icon: '',
+      color: '#ffffff',
+      remainingMs: 0,
+      totalMs: 0,
+    }),
+    reset: (b) => {
+      b.remainingMs = 0;
+      b.totalMs = 0;
+    },
+  });
+
+  public readonly masteryBonusPool: Pooling.ObjectPool<{ delta: number; timer?: Phaser.Time.TimerEvent }> =
+    new Pooling.ObjectPool<{ delta: number; timer?: Phaser.Time.TimerEvent }>({
+      capacity: 16,
+      factory: () => ({ delta: 0, timer: undefined }),
+      reset: (slot) => {
+        slot.delta = 0;
+        slot.timer = undefined;
+      },
+    });
+
+  public upsertActiveBuff(
+    id: string,
+    name: string,
+    icon: string,
+    color: string,
+    remainingMs: number,
+    totalMs: number,
+    targetList: ActiveBuff[] = this.activeBuffs
+  ): ActiveBuff {
+    for (let i = 0; i < targetList.length; i++) {
+      const existing = targetList[i];
+      if (existing && existing.id === id) {
+        existing.remainingMs = remainingMs;
+        existing.totalMs = totalMs;
+        return existing;
+      }
+    }
+    const pooled = this.activeBuffPool?.acquire();
+    if (pooled) {
+      pooled.id = id;
+      pooled.name = name;
+      pooled.icon = icon;
+      pooled.color = color;
+      pooled.remainingMs = remainingMs;
+      pooled.totalMs = totalMs;
+      targetList.push(pooled);
+      return pooled;
+    }
+    const fallback: ActiveBuff = { id, name, icon, color, remainingMs, totalMs };
+    targetList.push(fallback);
+    return fallback;
+  }
+
+  private clearActiveBuffsInPlace(): void {
+    if (Array.isArray(this.activeBuffs)) {
+      for (let i = 0; i < this.activeBuffs.length; i++) {
+        const b = this.activeBuffs[i];
+        if (b) {
+          this.activeBuffPool?.release(b);
+        }
+      }
+      this.activeBuffs.length = 0;
+    } else {
+      this.activeBuffs = [];
+    }
+    this.activeBuffPool?.releaseAll();
+  }
+
+  private restorePlayerMasteryVisuals(): void {
+    if (!this.player || !this.player.active) return;
+    const hasRemainingMasteryAura =
+      this.activeMasterySpeedBonuses.size > 0 ||
+      this.hasBuff('DISTORTION_BARRIER') ||
+      this.activeDebuffTintTimers.has('QUANTUM_PHASE_INVULN');
+    if (!hasRemainingMasteryAura) {
+      this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
+      this.player.clearTint();
+    }
+    if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
+      this.isInvulnerable = false;
+    }
   }
 
   private activeMasterySpeedBonuses: Map<
@@ -1752,8 +1844,10 @@ export default class GameScene extends Phaser.Scene {
     const baseSpeed = this.getPermanentBaseSpeed();
     for (const entry of this.activeMasterySpeedBonuses.values()) {
       entry.timer?.remove?.(false);
+      this.masteryBonusPool?.release(entry);
     }
     this.activeMasterySpeedBonuses.clear();
+    this.masteryBonusPool?.releaseAll();
     for (const timer of this.activeDebuffTintTimers.values()) {
       timer?.remove?.(false);
     }
@@ -1795,6 +1889,7 @@ export default class GameScene extends Phaser.Scene {
           if (cur) {
             const curBaseSpeed = this.getPermanentBaseSpeed();
             this.activeMasterySpeedBonuses.delete(key);
+            this.masteryBonusPool?.release(cur);
             this.recomputeEffectivePlayerSpeed(curBaseSpeed);
           }
           onExpire?.();
@@ -1805,7 +1900,14 @@ export default class GameScene extends Phaser.Scene {
       existingBonus.delta = delta;
       existingBonus.timer = timer;
     } else {
-      this.activeMasterySpeedBonuses.set(key, { delta, timer });
+      const slot = this.masteryBonusPool?.acquire();
+      if (slot) {
+        slot.delta = delta;
+        slot.timer = timer;
+        this.activeMasterySpeedBonuses.set(key, slot);
+      } else {
+        this.activeMasterySpeedBonuses.set(key, { delta, timer });
+      }
     }
 
     this.recomputeEffectivePlayerSpeed(permanentBaseSpeed);
@@ -1945,6 +2047,7 @@ export default class GameScene extends Phaser.Scene {
     bomb.setData?.('reboundsLeft', undefined);
     bomb.setData?.('softBlockPiercesRemaining', 0);
     bomb.setData?.('kineticPinballEnemyBonus', false);
+    bomb.setData?.('lastTitanSlamId', 0);
     bomb.setData?.('fuseTimer', undefined);
     bomb.setData?.('tweenChain', undefined);
   }
@@ -2279,6 +2382,7 @@ export default class GameScene extends Phaser.Scene {
     const wasGameOver = this.isGameOver;
     this.isGameOver = false;
     this.secondWindConsumed = false;
+    this.shieldsLostThisRun = 0;
     this.cancelModeChainTimers();
     this.teardownActiveUltimateStates();
     if (wasGameOver) {
@@ -2414,11 +2518,27 @@ export default class GameScene extends Phaser.Scene {
             ? Math.min(3, bouncy) * 10
             : 0;
       const sugar = typeof perks['sugar_coating'] === 'number' ? perks['sugar_coating'] : 0;
-      if (sugar > 0 || bonuses.startingShields > 0) {
-        this.shieldCharges = Math.max(this.shieldCharges, bonuses.startingShields || Math.min(2, sugar));
-        this.maxShields = Math.max(this.maxShields, this.shieldCharges);
-        this.hasShield = this.shieldCharges > 0;
+      const newStartingShields = bonuses.startingShields || (sugar > 0 ? Math.min(2, sugar) : 0);
+      if (newStartingShields > 0) {
+        const upgradedTier =
+          newStartingShields > this.appliedStartingShields || this.maxShields < newStartingShields;
+        if (upgradedTier) {
+          const delta =
+            this.maxShields < newStartingShields && this.appliedStartingShields >= newStartingShields
+              ? newStartingShields
+              : Math.max(1, newStartingShields - this.appliedStartingShields);
+          this.maxShields = Math.max(this.maxShields, newStartingShields);
+          this.shieldCharges = Math.min(this.maxShields, this.shieldCharges + delta);
+          this.hasShield = this.shieldCharges > 0;
+        } else if (this.shieldsLostThisRun === 0) {
+          this.shieldCharges = Math.max(this.shieldCharges, newStartingShields);
+          this.maxShields = Math.max(this.maxShields, this.shieldCharges);
+          this.hasShield = this.shieldCharges > 0;
+        } else {
+          this.maxShields = Math.max(this.maxShields, newStartingShields);
+        }
       }
+      this.appliedStartingShields = newStartingShields;
       if (bonuses.extraHeartContainer > 0 && this.itemsCollectedTotal === 0) {
         this.extraLives = Math.max(this.extraLives, bonuses.extraHeartContainer);
       }
@@ -2739,6 +2859,9 @@ export default class GameScene extends Phaser.Scene {
         if (typeof s.maxShields === 'number' && Number.isFinite(s.maxShields) && s.maxShields >= 1) {
           this.maxShields = s.maxShields;
         }
+        const perkStartingShields = this.appliedPerkBonuses?.startingShields ?? 0;
+        this.appliedStartingShields = perkStartingShields;
+        this.shieldsLostThisRun = Math.max(0, perkStartingShields - this.shieldCharges);
         if (typeof s.hasWallPass === 'boolean') this.hasWallPass = s.hasWallPass;
         if (typeof s.hasBombPass === 'boolean') this.hasBombPass = s.hasBombPass;
         if (typeof s.hasMagnet === 'boolean') this.hasMagnet = s.hasMagnet;
@@ -2782,18 +2905,18 @@ export default class GameScene extends Phaser.Scene {
           };
         }
         if (Array.isArray(s.activeBuffs)) {
-          this.activeBuffs = [];
+          this.clearActiveBuffsInPlace();
           for (let bi = 0; bi < s.activeBuffs.length; bi++) {
             const b = s.activeBuffs[bi];
             if (b && typeof b.id === 'string' && typeof b.remainingMs === 'number' && b.remainingMs > 0) {
-              this.activeBuffs.push({
-                id: b.id,
-                name: b.name || b.id,
-                icon: b.icon || '✨',
-                color: b.color || '#38bdf8',
-                remainingMs: b.remainingMs,
-                totalMs: typeof b.totalMs === 'number' && b.totalMs > 0 ? b.totalMs : b.remainingMs,
-              });
+              this.upsertActiveBuff(
+                b.id,
+                b.name || b.id,
+                b.icon || '✨',
+                b.color || '#38bdf8',
+                b.remainingMs,
+                typeof b.totalMs === 'number' && b.totalMs > 0 ? b.totalMs : b.remainingMs
+              );
             }
           }
           this.isTimeFrozen = this.hasBuff('TIME_FREEZE') || this.isUltimateChronoFrozen;
@@ -3313,31 +3436,17 @@ export default class GameScene extends Phaser.Scene {
           bomb.setData('isClusterSubBomb', true);
         }
 
-        if (isClusterSub) {
-          bomb.setScale?.(0.72, 0.72);
-          bomb.setTint(0xe879f9);
-        } else if (isGhost) {
-          bomb.setTint(0x00ffff);
-          bomb.setAlpha(0.8);
-        } else if (resolvedOwner === 'enemy') {
-          bomb.setTint(0xd946ef);
-        } else if (resolvedOwner === 'ally') {
-          bomb.setTint(0x06b6d4);
-        } else if (resolvedBombType === 'REMOTE_BOMB') {
+        if (resolvedBombType === 'REMOTE_BOMB') {
           bomb.setData('isRemoteBomb', true);
-          bomb.setTint(0xef4444);
         } else if (resolvedBombType === 'LANDMINE') {
           bomb.setData('isLandmine', true);
           const nowMs =
             typeof this.time?.now === 'number' && Number.isFinite(this.time.now)
               ? this.time.now
               : Date.now();
-          bomb.setTint(0xf59e0b);
           if (sb.landmineArmed === true) {
             bomb.setData('landmineArmed', true);
             bomb.setData('armedAtMs', nowMs);
-            bomb.setScale?.(0.92, 0.92);
-            bomb.setAlpha?.(0.28);
           } else {
             const armRem =
               typeof sb.armedRemainingMs === 'number' && Number.isFinite(sb.armedRemainingMs)
@@ -3345,6 +3454,31 @@ export default class GameScene extends Phaser.Scene {
                 : 400;
             bomb.setData('landmineArmed', false);
             bomb.setData('armedAtMs', nowMs + armRem);
+          }
+        }
+
+        if (isClusterSub) {
+          bomb.setScale?.(0.72, 0.72);
+          bomb.setTint(0xe879f9);
+        } else if (isGhost) {
+          bomb.setTint(0x00ffff);
+          if (resolvedBombType === 'LANDMINE' && sb.landmineArmed === true) {
+            bomb.setScale?.(0.92, 0.92);
+            bomb.setAlpha(0.28);
+          } else {
+            bomb.setAlpha(0.8);
+          }
+        } else if (resolvedOwner === 'enemy') {
+          bomb.setTint(0xd946ef);
+        } else if (resolvedOwner === 'ally') {
+          bomb.setTint(0x06b6d4);
+        } else if (resolvedBombType === 'REMOTE_BOMB') {
+          bomb.setTint(0xef4444);
+        } else if (resolvedBombType === 'LANDMINE') {
+          bomb.setTint(0xf59e0b);
+          if (sb.landmineArmed === true) {
+            bomb.setScale?.(0.92, 0.92);
+            bomb.setAlpha?.(0.28);
           }
         } else if (resolvedBombType === 'ICE_BOMB') {
           bomb.setTint(0x38bdf8);
@@ -3412,7 +3546,7 @@ export default class GameScene extends Phaser.Scene {
         }
         bomb.setData('fuseTimer', fuseTimer);
 
-        if (resolvedOwner === 'player' && !isGhost) {
+        if (resolvedOwner === 'player' && !isGhost && !isClusterSub) {
           this.activeBombs++;
         }
       }
@@ -3792,6 +3926,8 @@ export default class GameScene extends Phaser.Scene {
           }
           this.activeBoss.isMalletWindingUp = Boolean(sb.isMalletWindingUp);
           this.activeBoss.malletImpactActive = !this.activeBoss.isMalletWindingUp && Boolean(sb.malletImpactActive);
+          this.activeBoss.malletPlayerHit =
+            this.activeBoss.malletImpactActive && Boolean(sb.malletPlayerHit);
           this.activeBoss.isSteamVenting =
             this.activeBoss.bossState !== BossState.STUNNED &&
             Boolean(sb.isSteamVenting) &&
@@ -3907,10 +4043,15 @@ export default class GameScene extends Phaser.Scene {
             this.activeBoss.isAirborne = false;
             this.activeBoss.leapElevation = 0;
           }
+          const hasExplicitCubCount =
+            typeof sb.activeCubCount === 'number' && Number.isFinite(sb.activeCubCount);
+          const maxCubsToLink = hasExplicitCubCount
+            ? Math.max(0, Math.min(this.activeBoss.maxCubs, Math.floor(sb.activeCubCount as number)))
+            : this.activeBoss.maxCubs;
           let linkedCubs = 0;
-          if (this.enemies) {
+          if (this.enemies && maxCubsToLink > 0) {
             const enemyList = this.enemies.getChildren();
-            for (let ei = 0; ei < enemyList.length; ei++) {
+            for (let ei = 0; ei < enemyList.length && linkedCubs < maxCubsToLink; ei++) {
               const ent = enemyList[ei] as unknown as BaseEntity;
               if (ent instanceof MiniSplitterEnemy && ent.active && !ent.isDead) {
                 ent.bossOwnerRef = this.activeBoss;
@@ -3922,8 +4063,8 @@ export default class GameScene extends Phaser.Scene {
           this.activeBoss.activeCubCount =
             linkedCubs > 0
               ? Math.min(this.activeBoss.maxCubs, linkedCubs)
-              : typeof sb.activeCubCount === 'number' && Number.isFinite(sb.activeCubCount)
-                ? Math.max(0, Math.min(this.activeBoss.maxCubs, Math.floor(sb.activeCubCount)))
+              : hasExplicitCubCount
+                ? maxCubsToLink
                 : 0;
         }
         if (this.bossHUD) {
@@ -4339,6 +4480,7 @@ export default class GameScene extends Phaser.Scene {
                     malletImpactTimerMs: Math.round(this.activeBoss.malletImpactTimerMs),
                     malletImpactX: this.activeBoss.malletImpactX,
                     malletImpactY: this.activeBoss.malletImpactY,
+                    ...(this.activeBoss.malletPlayerHit ? { malletPlayerHit: true } : {}),
                     steamVentCooldownTimerMs: Math.round(this.activeBoss.steamVentCooldownTimerMs),
                     isSteamVenting: this.activeBoss.isSteamVenting,
                     steamVentDurationTimerMs: Math.round(this.activeBoss.steamVentDurationTimerMs),
@@ -4554,6 +4696,8 @@ export default class GameScene extends Phaser.Scene {
     this.bossHitBombIds.clear();
     this.nextBombUid = 0;
     this.secondWindConsumed = false;
+    this.shieldsLostThisRun = 0;
+    this.clearActiveBuffsInPlace();
     this.dashElapsedMs = 0;
     this.lastFrameTimeMs = -1;
     this.scratchActiveEntities.length = 0;
@@ -4823,6 +4967,8 @@ export default class GameScene extends Phaser.Scene {
     this.bossHitBombIds.clear();
     this.nextBombUid = 0;
     this.secondWindConsumed = false;
+    this.appliedStartingShields = 0;
+    this.shieldsLostThisRun = 0;
     this.dashElapsedMs = 0;
     this.lastFrameTimeMs = -1;
     this.destroyedBlocksThisTick.clear();
@@ -4832,7 +4978,7 @@ export default class GameScene extends Phaser.Scene {
     this.scratchChainStack.length = 0;
     this.scratchChainStackTop = 0;
     this.scratchRelicEnemiesView.length = 0;
-    this.activeBuffs = [];
+    this.clearActiveBuffsInPlace();
     this.persistentHazardMask.clear();
     this.statsTimerAccumulator = 0;
     this.currentWaveMutator = null;
@@ -5292,6 +5438,8 @@ export default class GameScene extends Phaser.Scene {
         : BASE_BOMB_POWER;
     this.hasKick = false;
     this.shieldCharges = this.appliedPerkBonuses?.startingShields ?? 0;
+    this.appliedStartingShields = this.shieldCharges;
+    this.shieldsLostThisRun = 0;
     this.hasShield = this.shieldCharges > 0;
     this.maxShields = Math.max(1, this.shieldCharges);
     this.matchSecondsRemaining = 60;
@@ -5325,7 +5473,7 @@ export default class GameScene extends Phaser.Scene {
     this.isUltimateChronoFrozen = false;
     this.isCloaked = false;
     this.clearMasteryAndDebuffTimers();
-    this.activeBuffs = [];
+    this.clearActiveBuffsInPlace();
     this.resetInventoryInPlace();
     this.itemsCollectedTotal = 0;
     this.ultimateGauge = 0;
@@ -6532,6 +6680,9 @@ export default class GameScene extends Phaser.Scene {
           const ent = enemyList[ei] as unknown as BaseEntity | undefined;
           if (ent && (ent.bossOwnerRef as unknown) === (dismissedBoss as unknown)) {
             ent.bossOwnerRef = null;
+            if (ent instanceof MiniSplitterEnemy && ent.active && !ent.isDead) {
+              ent.setTint?.(0x84cc16);
+            }
           }
         }
       }
@@ -6679,13 +6830,16 @@ export default class GameScene extends Phaser.Scene {
             if (b.id === 'TIME_FREEZE') hasTimeFreeze = true;
             if (b.id === 'CLOAK') hasCloak = true;
             if (isDebuff) anyDebuffRemaining = true;
-          } else if (isDebuff) {
-            expiredDebuff = true;
-            const prevTimer = this.activeDebuffTintTimers.get(b.id);
-            if (prevTimer) {
-              prevTimer.remove?.(false);
-              this.activeDebuffTintTimers.delete(b.id);
+          } else {
+            if (isDebuff) {
+              expiredDebuff = true;
+              const prevTimer = this.activeDebuffTintTimers.get(b.id);
+              if (prevTimer) {
+                prevTimer.remove?.(false);
+                this.activeDebuffTintTimers.delete(b.id);
+              }
             }
+            this.activeBuffPool?.release(b);
           }
         }
         this.activeBuffs.length = writeIdx;
@@ -6696,12 +6850,18 @@ export default class GameScene extends Phaser.Scene {
         }
         this.isCloaked = hasCloak;
         if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
+          const hasRemainingMasteryAura =
+            this.activeMasterySpeedBonuses.size > 0 ||
+            this.hasBuff('DISTORTION_BARRIER') ||
+            this.activeDebuffTintTimers.has('QUANTUM_PHASE_INVULN');
+          if (!hasRemainingMasteryAura) {
+            this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
+          }
           if (
             expiredDebuff &&
             !anyDebuffRemaining &&
             !this.isInvulnerable &&
-            this.activeMasterySpeedBonuses.size === 0 &&
+            !hasRemainingMasteryAura &&
             this.activeDebuffTintTimers.size === 0
           ) {
             this.player.clearTint();
@@ -7771,39 +7931,82 @@ export default class GameScene extends Phaser.Scene {
         this.activeBoss.malletImpactActive
       ) {
         const titan = this.activeBoss as SteamToyTitanBoss;
-        // 1. Player shockwave damage check
-        if (!this.isInvulnerable && !this.isAegisOverdriveActive) {
+        // 1. Player shockwave single-hit damage check
+        if (!titan.malletPlayerHit && !this.isInvulnerable && !this.isAegisOverdriveActive) {
           const pHit = titan.evaluatePlayerMalletHit(this.player.x, this.player.y);
           if (pHit.hit) {
+            titan.malletPlayerHit = true;
             this.playerDie();
           }
         }
-        // 2. Radial bomb knockback (slides up to 2 tiles outward respecting arena boundaries & walls)
+        // 2. Radial bomb knockback (once per slam, cardinal wall- & bomb-safe slide)
+        const curSlamId = titan.malletSlamId || 1;
         for (let bi = 0; bi < bombsList.length; bi++) {
           const bomb = bombsList[bi] as Phaser.Physics.Arcade.Sprite;
-          if (bomb && bomb.active && !bomb.getData('isSliding')) {
+          if (
+            bomb &&
+            bomb.active &&
+            !bomb.getData('isSliding') &&
+            bomb.getData('lastTitanSlamId') !== curSlamId
+          ) {
             const bCol = Math.floor(bomb.x / TILE_SIZE);
             const bRow = Math.floor(bomb.y / TILE_SIZE);
             const kb = titan.checkBombKnockback(bomb.x, bomb.y, bCol, bRow, this.map);
             if (kb.shouldKnockback && kb.steps > 0 && (kb.slideVx !== 0 || kb.slideVy !== 0)) {
+              bomb.setData('lastTitanSlamId', curSlamId);
               const absVx = Math.abs(kb.slideVx);
               const absVy = Math.abs(kb.slideVy);
-              const dirX = absVx >= absVy ? Math.sign(kb.slideVx) : 0;
-              const dirY = absVx >= absVy ? 0 : Math.sign(kb.slideVy);
-              const cardinalVx = dirX * SteamToyTitanBoss.BOMB_KNOCKBACK_SPEED;
-              const cardinalVy = dirY * SteamToyTitanBoss.BOMB_KNOCKBACK_SPEED;
-              bomb.setData('isSliding', true);
-              bomb.setData('slideSpeed', SteamToyTitanBoss.BOMB_KNOCKBACK_SPEED);
-              let slideDir = bomb.getData('slideDir') as { x: number; y: number } | undefined;
-              if (!slideDir) {
-                slideDir = { x: dirX, y: dirY };
-                bomb.setData('slideDir', slideDir);
-              } else {
-                slideDir.x = dirX;
-                slideDir.y = dirY;
+              const primaryX = absVx >= absVy ? Math.sign(kb.slideVx) : 0;
+              const primaryY = absVx >= absVy ? 0 : Math.sign(kb.slideVy);
+              const secondaryX = primaryX === 0 && absVx > 1e-4 ? Math.sign(kb.slideVx) : 0;
+              const secondaryY = primaryY === 0 && absVy > 1e-4 ? Math.sign(kb.slideVy) : 0;
+
+              const isCardinalNeighborOpen = (stepR: number, stepC: number): boolean => {
+                if (stepR < 1 || stepR >= ROWS - 1 || stepC < 1 || stepC >= COLS - 1) return false;
+                if (this.map?.[stepR]?.[stepC] !== TILE_EMPTY) return false;
+                for (let oi = 0; oi < bombsList.length; oi++) {
+                  const ob = bombsList[oi] as Phaser.Physics.Arcade.Sprite;
+                  if (ob && ob.active && ob !== bomb) {
+                    if (Math.floor(ob.y / TILE_SIZE) === stepR && Math.floor(ob.x / TILE_SIZE) === stepC) {
+                      return false;
+                    }
+                  }
+                }
+                return true;
+              };
+
+              let dirX = 0;
+              let dirY = 0;
+              if (
+                (primaryX !== 0 || primaryY !== 0) &&
+                isCardinalNeighborOpen(bRow + primaryY, bCol + primaryX)
+              ) {
+                dirX = primaryX;
+                dirY = primaryY;
+              } else if (
+                (secondaryX !== 0 || secondaryY !== 0) &&
+                isCardinalNeighborOpen(bRow + secondaryY, bCol + secondaryX)
+              ) {
+                dirX = secondaryX;
+                dirY = secondaryY;
               }
-              (bomb.body as Phaser.Physics.Arcade.Body)?.setImmovable(false);
-              bomb.setVelocity(cardinalVx, cardinalVy);
+
+              if (dirX !== 0 || dirY !== 0) {
+                const cardinalVx = dirX * SteamToyTitanBoss.BOMB_KNOCKBACK_SPEED;
+                const cardinalVy = dirY * SteamToyTitanBoss.BOMB_KNOCKBACK_SPEED;
+                bomb.setData('isSliding', true);
+                bomb.setData('slideSpeed', SteamToyTitanBoss.BOMB_KNOCKBACK_SPEED);
+                let slideDir = bomb.getData('slideDir') as { x: number; y: number } | undefined;
+                if (!slideDir) {
+                  slideDir = { x: dirX, y: dirY };
+                  bomb.setData('slideDir', slideDir);
+                } else {
+                  slideDir.x = dirX;
+                  slideDir.y = dirY;
+                }
+                (bomb.body as Phaser.Physics.Arcade.Body)?.setImmovable(false);
+                bomb.setVelocity(cardinalVx, cardinalVy);
+              }
             }
           }
         }
@@ -9317,13 +9520,7 @@ export default class GameScene extends Phaser.Scene {
     }
 
     this.scheduleDebuffTintClear('QUANTUM_PHASE_INVULN', TUNNELING_INVULNERABILITY_MS, () => {
-      if (this.player && this.player.active) {
-        this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-        this.player.clearTint();
-        if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-          this.isInvulnerable = false;
-        }
-      }
+      this.restorePlayerMasteryVisuals();
     });
 
     this.applyMasterySpeedBurst('QUANTUM_PHASE_SHIFT', (baseSpeed) => baseSpeed * 1.30, 2500);
@@ -9339,19 +9536,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('GRAVITATIONAL_ESCAPE');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= ESCAPE_VELOCITY_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = ESCAPE_VELOCITY_INVULN_MS;
-      existing.totalMs = ESCAPE_VELOCITY_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'GRAVITATIONAL_ESCAPE',
-        name: 'Escape Velocity',
-        icon: '✦',
-        color: '#fbbf24',
-        remainingMs: ESCAPE_VELOCITY_INVULN_MS,
-        totalMs: ESCAPE_VELOCITY_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'GRAVITATIONAL_ESCAPE',
+      'Escape Velocity',
+      '✦',
+      '#fbbf24',
+      ESCAPE_VELOCITY_INVULN_MS,
+      ESCAPE_VELOCITY_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_GRAVITATIONAL_ESCAPE, '#fbbf24');
@@ -9366,13 +9558,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => baseSpeed * (1.0 + ESCAPE_VELOCITY_SPEED_BURST_RATIO),
       ESCAPE_VELOCITY_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9393,19 +9579,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('THERMAL_BREAK');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= THERMAL_BREAK_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = THERMAL_BREAK_INVULN_MS;
-      existing.totalMs = THERMAL_BREAK_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'THERMAL_BREAK',
-        name: 'Thermal Break',
-        icon: '✦',
-        color: '#38bdf8',
-        remainingMs: THERMAL_BREAK_INVULN_MS,
-        totalMs: THERMAL_BREAK_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'THERMAL_BREAK',
+      'Thermal Break',
+      '✦',
+      '#38bdf8',
+      THERMAL_BREAK_INVULN_MS,
+      THERMAL_BREAK_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_THERMAL_BREAK, '#38bdf8');
@@ -9422,13 +9603,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => baseSpeed * (1.0 + THERMAL_BREAK_SPEED_BURST_RATIO),
       THERMAL_BREAK_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9450,19 +9625,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('FROST_CHILL');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = FROST_CHILL_DURATION_MS;
-      existing.totalMs = FROST_CHILL_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'FROST_CHILL',
-        name: 'Frost Chill',
-        icon: '❄️',
-        color: '#93c5fd',
-        remainingMs: FROST_CHILL_DURATION_MS,
-        totalMs: FROST_CHILL_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'FROST_CHILL',
+      'Frost Chill',
+      '❄️',
+      '#93c5fd',
+      FROST_CHILL_DURATION_MS,
+      FROST_CHILL_DURATION_MS
+    );
 
     if (now - this.lastFrostChillFloatingTextMs >= 2000) {
       this.lastFrostChillFloatingTextMs = now;
@@ -9508,19 +9678,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('SUPERCONDUCTOR_DASH');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= SUPERCONDUCTOR_DASH_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = SUPERCONDUCTOR_DASH_INVULN_MS;
-      existing.totalMs = SUPERCONDUCTOR_DASH_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'SUPERCONDUCTOR_DASH',
-        name: 'Superconductor Dash',
-        icon: '✦',
-        color: '#facc15',
-        remainingMs: SUPERCONDUCTOR_DASH_INVULN_MS,
-        totalMs: SUPERCONDUCTOR_DASH_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'SUPERCONDUCTOR_DASH',
+      'Superconductor Dash',
+      '✦',
+      '#facc15',
+      SUPERCONDUCTOR_DASH_INVULN_MS,
+      SUPERCONDUCTOR_DASH_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_SUPERCONDUCTOR_DASH, '#facc15');
@@ -9537,13 +9702,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => baseSpeed * (1.0 + SUPERCONDUCTOR_SPEED_BURST_RATIO),
       SUPERCONDUCTOR_DASH_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9557,19 +9716,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('STATIC_SHOCK');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = STATIC_SHOCK_DURATION_MS;
-      existing.totalMs = STATIC_SHOCK_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'STATIC_SHOCK',
-        name: 'Static Shock',
-        icon: '⚡',
-        color: '#eab308',
-        remainingMs: STATIC_SHOCK_DURATION_MS,
-        totalMs: STATIC_SHOCK_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'STATIC_SHOCK',
+      'Static Shock',
+      '⚡',
+      '#eab308',
+      STATIC_SHOCK_DURATION_MS,
+      STATIC_SHOCK_DURATION_MS
+    );
 
     if (now - this.lastStaticShockFloatingTextMs >= 2000) {
       this.lastStaticShockFloatingTextMs = now;
@@ -9616,19 +9770,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('MAGMA_SURF');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= MAGMA_SURF_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = MAGMA_SURF_INVULN_MS;
-      existing.totalMs = MAGMA_SURF_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'MAGMA_SURF',
-        name: 'Magma Surf',
-        icon: '✦',
-        color: '#f97316',
-        remainingMs: MAGMA_SURF_INVULN_MS,
-        totalMs: MAGMA_SURF_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'MAGMA_SURF',
+      'Magma Surf',
+      '✦',
+      '#f97316',
+      MAGMA_SURF_INVULN_MS,
+      MAGMA_SURF_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_MAGMA_SURF, '#f97316');
@@ -9645,13 +9794,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => baseSpeed * (1.0 + MAGMA_SURF_SPEED_BURST_RATIO),
       MAGMA_SURF_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9674,19 +9817,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('THERMAL_SINGE');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = THERMAL_SINGE_DURATION_MS;
-      existing.totalMs = THERMAL_SINGE_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'THERMAL_SINGE',
-        name: 'Thermal Singe',
-        icon: '🔥',
-        color: '#ea580c',
-        remainingMs: THERMAL_SINGE_DURATION_MS,
-        totalMs: THERMAL_SINGE_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'THERMAL_SINGE',
+      'Thermal Singe',
+      '🔥',
+      '#ea580c',
+      THERMAL_SINGE_DURATION_MS,
+      THERMAL_SINGE_DURATION_MS
+    );
 
     if (now - this.lastThermalSingeFloatingTextMs >= 2000) {
       this.lastThermalSingeFloatingTextMs = now;
@@ -9728,19 +9866,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('SPORE_SURGE');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= SPORE_SURGE_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = SPORE_SURGE_INVULN_MS;
-      existing.totalMs = SPORE_SURGE_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'SPORE_SURGE',
-        name: 'Spore Surge',
-        icon: '✦',
-        color: '#10b981',
-        remainingMs: SPORE_SURGE_INVULN_MS,
-        totalMs: SPORE_SURGE_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'SPORE_SURGE',
+      'Spore Surge',
+      '✦',
+      '#10b981',
+      SPORE_SURGE_INVULN_MS,
+      SPORE_SURGE_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_SPORE_SURGE, '#10b981');
@@ -9757,13 +9890,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => Math.floor(baseSpeed * (1.0 + SPORE_SURGE_SPEED_BURST_RATIO)),
       SPORE_SURGE_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9777,19 +9904,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('NEUROTOXIN');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = NEUROTOXIN_DURATION_MS;
-      existing.totalMs = NEUROTOXIN_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'NEUROTOXIN',
-        name: 'Neurotoxin',
-        icon: '🧪',
-        color: '#84cc16',
-        remainingMs: NEUROTOXIN_DURATION_MS,
-        totalMs: NEUROTOXIN_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'NEUROTOXIN',
+      'Neurotoxin',
+      '🧪',
+      '#84cc16',
+      NEUROTOXIN_DURATION_MS,
+      NEUROTOXIN_DURATION_MS
+    );
 
     if (now - this.lastNeurotoxinFloatingTextMs >= 2000) {
       this.lastNeurotoxinFloatingTextMs = now;
@@ -9831,19 +9953,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('CHRONO_SURGE');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= CHRONO_SURGE_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = CHRONO_SURGE_INVULN_MS;
-      existing.totalMs = CHRONO_SURGE_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'CHRONO_SURGE',
-        name: 'Chrono Surge',
-        icon: '⏳',
-        color: '#818cf8',
-        remainingMs: CHRONO_SURGE_INVULN_MS,
-        totalMs: CHRONO_SURGE_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'CHRONO_SURGE',
+      'Chrono Surge',
+      '⏳',
+      '#818cf8',
+      CHRONO_SURGE_INVULN_MS,
+      CHRONO_SURGE_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_CHRONO_SURGE, '#818cf8');
@@ -9860,13 +9977,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => Math.floor(baseSpeed * (1.0 + CHRONO_SURGE_SPEED_BURST_RATIO)),
       CHRONO_SURGE_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9880,19 +9991,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('TEMPORAL_DILATION');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = TEMPORAL_DILATION_DURATION_MS;
-      existing.totalMs = TEMPORAL_DILATION_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'TEMPORAL_DILATION',
-        name: 'Temporal Dilation',
-        icon: '⌛',
-        color: '#a5b4fc',
-        remainingMs: TEMPORAL_DILATION_DURATION_MS,
-        totalMs: TEMPORAL_DILATION_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'TEMPORAL_DILATION',
+      'Temporal Dilation',
+      '⌛',
+      '#a5b4fc',
+      TEMPORAL_DILATION_DURATION_MS,
+      TEMPORAL_DILATION_DURATION_MS
+    );
 
     if (now - this.lastTemporalDilationFloatingTextMs >= 2000) {
       this.lastTemporalDilationFloatingTextMs = now;
@@ -9934,19 +10040,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('SOLAR_SURF');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= SOLAR_SURF_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = SOLAR_SURF_INVULN_MS;
-      existing.totalMs = SOLAR_SURF_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'SOLAR_SURF',
-        name: 'Solar Surf',
-        icon: '☀️',
-        color: '#f59e0b',
-        remainingMs: SOLAR_SURF_INVULN_MS,
-        totalMs: SOLAR_SURF_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'SOLAR_SURF',
+      'Solar Surf',
+      '☀️',
+      '#f59e0b',
+      SOLAR_SURF_INVULN_MS,
+      SOLAR_SURF_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_SOLAR_SURF, '#fbbf24');
@@ -9963,13 +10064,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => Math.floor(baseSpeed * (1.0 + SOLAR_SURF_SPEED_BURST_RATIO)),
       SOLAR_SURF_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -9990,19 +10085,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('SUNSTROKE');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = SUNSTROKE_DURATION_MS;
-      existing.totalMs = SUNSTROKE_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'SUNSTROKE',
-        name: 'Sunstroke',
-        icon: '🥵',
-        color: '#f97316',
-        remainingMs: SUNSTROKE_DURATION_MS,
-        totalMs: SUNSTROKE_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'SUNSTROKE',
+      'Sunstroke',
+      '🥵',
+      '#f97316',
+      SUNSTROKE_DURATION_MS,
+      SUNSTROKE_DURATION_MS
+    );
 
     if (now - this.lastSunstrokeFloatingTextMs >= 2000) {
       this.lastSunstrokeFloatingTextMs = now;
@@ -10043,19 +10133,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('ASTRAL_GLIDE');
     const wasJustGranted = Boolean(existing && existing.remainingMs >= ASTRAL_GLIDE_INVULN_MS - 50);
-    if (existing) {
-      existing.remainingMs = ASTRAL_GLIDE_INVULN_MS;
-      existing.totalMs = ASTRAL_GLIDE_INVULN_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'ASTRAL_GLIDE',
-        name: 'Astral Glide',
-        icon: '🌌',
-        color: '#a855f7',
-        remainingMs: ASTRAL_GLIDE_INVULN_MS,
-        totalMs: ASTRAL_GLIDE_INVULN_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'ASTRAL_GLIDE',
+      'Astral Glide',
+      '🌌',
+      '#a855f7',
+      ASTRAL_GLIDE_INVULN_MS,
+      ASTRAL_GLIDE_INVULN_MS
+    );
 
     if (!wasJustGranted) {
       this.spawnFloatingText(this.player.x, this.player.y - 25, FLOATING_TEXT_ASTRAL_GLIDE, '#c084fc');
@@ -10072,13 +10157,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => Math.floor(baseSpeed * (1.0 + ASTRAL_GLIDE_SPEED_BURST_RATIO)),
       ASTRAL_GLIDE_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -10092,19 +10171,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('COSMIC_DAZE');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = COSMIC_DAZE_DURATION_MS;
-      existing.totalMs = COSMIC_DAZE_DURATION_MS;
-    } else {
-      this.activeBuffs.push({
-        id: 'COSMIC_DAZE',
-        name: 'Cosmic Daze',
-        icon: '💫',
-        color: '#8b5cf6',
-        remainingMs: COSMIC_DAZE_DURATION_MS,
-        totalMs: COSMIC_DAZE_DURATION_MS,
-      });
-    }
+    this.upsertActiveBuff(
+      'COSMIC_DAZE',
+      'Cosmic Daze',
+      '💫',
+      '#8b5cf6',
+      COSMIC_DAZE_DURATION_MS,
+      COSMIC_DAZE_DURATION_MS
+    );
 
     if (now - this.lastCosmicDazeFloatingTextMs >= 2000) {
       this.lastCosmicDazeFloatingTextMs = now;
@@ -10150,14 +10224,14 @@ export default class GameScene extends Phaser.Scene {
       existing.remainingMs = AQUA_GLIDE_INVULN_MS;
       existing.totalMs = AQUA_GLIDE_INVULN_MS;
     } else {
-      this.activeBuffs.push({
-        id: 'AQUA_GLIDE',
-        name: 'Aqua Glide',
-        icon: '🌊',
-        color: '#06b6d4',
-        remainingMs: AQUA_GLIDE_INVULN_MS,
-        totalMs: AQUA_GLIDE_INVULN_MS,
-      });
+      this.upsertActiveBuff(
+        'AQUA_GLIDE',
+        'Aqua Glide',
+        '🌊',
+        '#06b6d4',
+        AQUA_GLIDE_INVULN_MS,
+        AQUA_GLIDE_INVULN_MS
+      );
     }
 
     if (!wasJustGranted) {
@@ -10175,13 +10249,7 @@ export default class GameScene extends Phaser.Scene {
       (baseSpeed) => Math.floor(baseSpeed * (1.0 + AQUA_GLIDE_SPEED_BURST_RATIO)),
       AQUA_GLIDE_INVULN_MS,
       () => {
-        if (this.player && this.player.active) {
-          this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-          this.player.clearTint();
-          if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-            this.isInvulnerable = false;
-          }
-        }
+        this.restorePlayerMasteryVisuals();
       }
     );
 
@@ -10214,14 +10282,14 @@ export default class GameScene extends Phaser.Scene {
       existing.remainingMs = ABYSSAL_UNDERTOW_DURATION_MS;
       existing.totalMs = ABYSSAL_UNDERTOW_DURATION_MS;
     } else {
-      this.activeBuffs.push({
-        id: 'ABYSSAL_UNDERTOW',
-        name: 'Abyssal Undertow',
-        icon: '🌊',
-        color: '#0284c7',
-        remainingMs: ABYSSAL_UNDERTOW_DURATION_MS,
-        totalMs: ABYSSAL_UNDERTOW_DURATION_MS,
-      });
+      this.upsertActiveBuff(
+        'ABYSSAL_UNDERTOW',
+        'Abyssal Undertow',
+        '🌊',
+        '#0284c7',
+        ABYSSAL_UNDERTOW_DURATION_MS,
+        ABYSSAL_UNDERTOW_DURATION_MS
+      );
     }
 
     if (now - this.lastHydrostaticDragFloatingTextMs >= 2000) {
@@ -10268,19 +10336,14 @@ export default class GameScene extends Phaser.Scene {
 
     const existing = this.findBuff('PHASE_JITTER');
     const prevRemaining = existing ? existing.remainingMs : 0;
-    if (existing) {
-      existing.remainingMs = durationMs;
-      existing.totalMs = durationMs;
-    } else {
-      this.activeBuffs.push({
-        id: 'PHASE_JITTER',
-        name: 'Phase Jitter',
-        icon: '⚡',
-        color: '#a855f7',
-        remainingMs: durationMs,
-        totalMs: durationMs,
-      });
-    }
+    this.upsertActiveBuff(
+      'PHASE_JITTER',
+      'Phase Jitter',
+      '⚡',
+      '#a855f7',
+      durationMs,
+      durationMs
+    );
 
     if (this.player && this.player.active) {
       this.player.setTint(0xa855f7);
@@ -10314,33 +10377,21 @@ export default class GameScene extends Phaser.Scene {
     this.player.setTint(0xec4899);
     this.player.setAlpha(0.85);
 
-    const existing = this.findBuff('DISTORTION_BARRIER');
-    if (existing) {
-      existing.remainingMs = durationMs;
-      existing.totalMs = durationMs;
-    } else {
-      this.activeBuffs.push({
-        id: 'DISTORTION_BARRIER',
-        name: 'Distortion Barrier',
-        icon: '🔮',
-        color: '#ec4899',
-        remainingMs: durationMs,
-        totalMs: durationMs,
-      });
-    }
+    this.upsertActiveBuff(
+      'DISTORTION_BARRIER',
+      'Distortion Barrier',
+      '🔮',
+      '#ec4899',
+      durationMs,
+      durationMs
+    );
 
     if (this.cameras?.main) {
       this.cameras.main.flash(100, 236, 72, 153, false);
     }
 
     this.scheduleDebuffTintClear('DISTORTION_BARRIER', durationMs, () => {
-      if (this.player && this.player.active) {
-        this.player.setAlpha(this.isCloaked ? 0.35 : 1.0);
-        this.player.clearTint();
-        if ((this.time?.now ?? Date.now()) >= this.shieldInvulnerableUntil && !this.isAegisOverdriveActive) {
-          this.isInvulnerable = false;
-        }
-      }
+      this.restorePlayerMasteryVisuals();
     });
 
     this.emitStatsUpdate();
@@ -11288,6 +11339,12 @@ export default class GameScene extends Phaser.Scene {
     ghostBomb.setData('type', bombType || 'REGULAR');
     if (bombType === 'REMOTE_BOMB') {
       ghostBomb.setData('isRemoteBomb', true);
+    } else if (bombType === 'LANDMINE') {
+      const nowMs =
+        typeof this.time?.now === 'number' && Number.isFinite(this.time.now) ? this.time.now : Date.now();
+      ghostBomb.setData('isLandmine', true);
+      ghostBomb.setData('landmineArmed', false);
+      ghostBomb.setData('armedAtMs', nowMs + 400);
     }
     ghostBomb.setData('isGhostBomb', true);
 
@@ -12994,6 +13051,11 @@ export default class GameScene extends Phaser.Scene {
     this.relicManager?.onPlayerDamaged();
 
     if (this.hasShield || hadSolarShield) {
+      if (this.hasShield && !hadSolarShield) {
+        this.shieldsLostThisRun++;
+      } else if (this.hasShield && hadSolarShield && this.shieldCharges > 0) {
+        this.shieldsLostThisRun++;
+      }
       if (this.shieldCharges > 1) {
         this.shieldCharges--;
         this.hasShield = true;

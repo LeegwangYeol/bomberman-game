@@ -216,6 +216,7 @@ export interface SerializedBossState {
   malletImpactTimerMs?: number;
   malletImpactX?: number;
   malletImpactY?: number;
+  malletPlayerHit?: boolean;
   steamVentCooldownTimerMs?: number;
   isSteamVenting?: boolean;
   steamVentDurationTimerMs?: number;

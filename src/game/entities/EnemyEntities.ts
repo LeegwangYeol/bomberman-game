@@ -1099,6 +1099,7 @@ export class TankEnemy extends BaseEntity {
     this.setTint(0x64748b);
     this.setScale(1.2, 1.2);
     applyPhysicsBodyInvariantGuard(this, 28, 28, 6, 6);
+    this.defaultIntentGlyph = '🛡️';
     this.overheadUI.setIntent('🛡️', true);
   }
 
@@ -1112,6 +1113,7 @@ export class TankEnemy extends BaseEntity {
     this.currentPath = clearPathInPlace(this.currentPath);
     this.setTint(0x64748b);
     this.setScale(1.2, 1.2);
+    this.defaultIntentGlyph = '🛡️';
     this.overheadUI.setIntent('🛡️', true);
   }
 
@@ -1311,6 +1313,7 @@ export class GhostEnemy extends BaseEntity {
     this.isPhasing = true;
     this.setTint(0x67e8f9);
     this.setAlpha(0.65);
+    this.defaultIntentGlyph = '👻';
     this.overheadUI.setIntent('👻', true);
   }
 
@@ -1330,6 +1333,7 @@ export class GhostEnemy extends BaseEntity {
     this.dashDir.y = 0;
     this.setTint(0x67e8f9);
     this.setAlpha(0.65);
+    this.defaultIntentGlyph = '👻';
     this.overheadUI.setIntent('👻', true);
   }
 
@@ -1469,6 +1473,7 @@ export class SplitterEnemy extends BaseEntity {
     this.collisionRadius = 10;
     this.setTint(0x22c55e);
     this.setScale(1.15, 1.15);
+    this.defaultIntentGlyph = '🟢';
     this.overheadUI.setIntent('🟢', true);
   }
 
@@ -1480,6 +1485,7 @@ export class SplitterEnemy extends BaseEntity {
     this.currentPath = clearPathInPlace(this.currentPath);
     this.setTint(0x22c55e);
     this.setScale(1.15, 1.15);
+    this.defaultIntentGlyph = '🟢';
     this.overheadUI.setIntent('🟢', true);
   }
 
@@ -1650,6 +1656,7 @@ export class MiniSplitterEnemy extends BaseEntity {
     this.setTint(0x84cc16);
     this.setScale(0.7, 0.7);
     applyPhysicsBodyInvariantGuard(this, 18, 18, 11, 11);
+    this.defaultIntentGlyph = '🟢';
     this.overheadUI.setIntent('🟢', true);
   }
 
@@ -1661,6 +1668,7 @@ export class MiniSplitterEnemy extends BaseEntity {
     this.currentPath = clearPathInPlace(this.currentPath);
     this.setTint(0x84cc16);
     this.setScale(0.7, 0.7);
+    this.defaultIntentGlyph = '🟢';
     this.overheadUI.setIntent('🟢', true);
   }
 
