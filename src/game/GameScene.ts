@@ -33,6 +33,7 @@ import {
   type ConveyorConfig,
   rollItemDrop,
   applyItemEffect,
+  type ItemEffectResult,
   isItemProtectedFromExplosion,
   ITEM_DEFINITIONS,
   type ActiveBuff,
@@ -296,6 +297,7 @@ import {
 import {
   PerkTreeManager,
   RelicManager,
+  RELIC_CATALOG,
   WaveDirector,
   RelicId,
   GameModeType,
@@ -579,9 +581,26 @@ export default class GameScene extends Phaser.Scene {
   private readonly scratchChainStack: (Phaser.Physics.Arcade.Sprite | null)[] = [];
   private scratchChainStackTop: number = 0;
   private readonly scratchDropStats: PlayerStats = createInitialPlayerStats();
+  private readonly scratchItemEffectResult: ItemEffectResult = {
+    upgraded: false,
+    label: '',
+    color: '',
+  };
   private static readonly ITEM_TYPE_KEYS: readonly ItemType[] = Object.freeze(
     Object.keys(ITEM_DEFINITIONS) as ItemType[]
   );
+
+  public hasGameEventListener(event: string): boolean {
+    if (!this.game || !this.game.events) return false;
+    const eventsObj = this.game.events as {
+      emit?: (ev: string, ...args: unknown[]) => boolean;
+      listenerCount?: (ev: string) => number;
+    };
+    if (typeof eventsObj.listenerCount === 'function') {
+      return eventsObj.listenerCount(event) > 0;
+    }
+    return typeof eventsObj.emit === 'function';
+  }
 
   private resetInventoryInPlace(): void {
     const keys = GameScene.ITEM_TYPE_KEYS;
@@ -795,11 +814,13 @@ export default class GameScene extends Phaser.Scene {
     }
     this.lastEquippedRelicsPayload = this.relicManager.getEquippedRelics();
     this.spawnFloatingText(x, y - 26, `🎁 RELIC: ${rolled}`, '#c084fc');
-    this.game?.events?.emit('relic-awarded', {
-      relicId: rolled,
-      source: isBoss ? 'boss' : isChest ? 'chest' : 'elite',
-      equippedRelics: this.relicManager.getEquippedRelics(),
-    });
+    if (this.hasGameEventListener('relic-awarded')) {
+      this.game?.events?.emit('relic-awarded', {
+        relicId: rolled,
+        source: isBoss ? 'boss' : isChest ? 'chest' : 'elite',
+        equippedRelics: this.relicManager.getEquippedRelics(),
+      });
+    }
     this.emitStatsUpdate();
     return rolled;
   }
@@ -846,11 +867,13 @@ export default class GameScene extends Phaser.Scene {
       ) ?? 'SHIELD';
     this.collectItem(itemType, this.player.x, this.player.y);
     this.spawnFloatingText(merchant.x, merchant.y - 24, `🛒 TRADED (-${cost} ⭐)!`, '#fbbf24');
-    this.game?.events?.emit('merchant-traded', {
-      cost,
-      itemType,
-      remainingStarCandies: this.starCandies,
-    });
+    if (this.hasGameEventListener('merchant-traded')) {
+      this.game?.events?.emit('merchant-traded', {
+        cost,
+        itemType,
+        remainingStarCandies: this.starCandies,
+      });
+    }
     this.emitStatsUpdate();
     return true;
   }
@@ -921,7 +944,9 @@ export default class GameScene extends Phaser.Scene {
     this.score += 5000;
     this.starCandies = (this.starCandies || 0) + 50;
     this.cosmicEssence = (this.cosmicEssence || 0) + 25;
-    this.game?.events?.emit('currency-reward', { starCandies: 50, cosmicEssence: 25 });
+    if (this.hasGameEventListener('currency-reward')) {
+      this.game?.events?.emit('currency-reward', { starCandies: 50, cosmicEssence: 25 });
+    }
     this.tryAwardRolledRelic(true, false, bossX, bossY);
     this.dismissBoss();
 
@@ -949,7 +974,9 @@ export default class GameScene extends Phaser.Scene {
         this.score += 10000;
         this.starCandies = (this.starCandies || 0) + 100;
         this.cosmicEssence = (this.cosmicEssence || 0) + 50;
-        this.game?.events?.emit('currency-reward', { starCandies: 100, cosmicEssence: 50 });
+        if (this.hasGameEventListener('currency-reward')) {
+          this.game?.events?.emit('currency-reward', { starCandies: 100, cosmicEssence: 50 });
+        }
         if (this.player) {
           this.spawnFloatingText(
             this.player.x,
@@ -2384,15 +2411,51 @@ export default class GameScene extends Phaser.Scene {
     this.secondWindConsumed = false;
     this.shieldsLostThisRun = 0;
     this.cancelModeChainTimers();
+    this.clearMasteryAndDebuffTimers();
+    if (this.activeBuffs && this.activeBuffs.length > 0) {
+      let writeIdx = 0;
+      for (let bi = 0; bi < this.activeBuffs.length; bi++) {
+        const b = this.activeBuffs[bi];
+        const isBeneficial = b.id === 'TIME_FREEZE' || b.id === 'CLOAK' || b.id === 'SPEED_SURGE';
+        if (isBeneficial) {
+          this.activeBuffs[writeIdx++] = b;
+        } else {
+          this.activeBuffPool?.release(b);
+        }
+      }
+      this.activeBuffs.length = writeIdx;
+    }
     this.teardownActiveUltimateStates();
-    if (wasGameOver) {
+    if (wasGameOver || this.physics?.world?.isPaused) {
       this.physics?.resume?.();
       if (this.physics?.world?.isPaused) {
         this.physics.world.resume();
       }
     }
+    this.isDashing = false;
+    this.dashElapsedMs = 0;
+    this.dashBufferRemaining = 0;
+    this.bombBufferRemaining = 0;
+    this.ultBufferRemaining = 0;
+    this.dashSpeedBurstRemaining = 0;
+    this.dashSpeedBurstMultiplier = 1.0;
+    this.phaseJitterRemaining = 0;
+    this.portalCooldown = 0;
+    if (this.dashDecoyTimer) {
+      this.dashDecoyTimer.remove?.(false);
+      this.dashDecoyTimer = null;
+    }
+    this.dashDecoyTarget.active = false;
+    this.clearPoisonMist();
     if (this.player) {
       this.tweens?.killTweensOf?.(this.player);
+      this.player.setVelocity?.(0, 0);
+      this.player.clearTint?.();
+      this.player.setScale?.(1, 1);
+      this.player.setAngle?.(0);
+      const restoredAlpha = this.isCloaked ? 0.35 : 1.0;
+      this.player.alpha = restoredAlpha;
+      this.player.setAlpha?.(restoredAlpha);
       this.syncPlayerIdlePoseToFacing();
     }
     this.releaseAllActiveExplosions();
@@ -2576,35 +2639,66 @@ export default class GameScene extends Phaser.Scene {
   };
 
   private onRelicsUpdated = (relicsPayload: unknown) => {
-    let nextEquipped: RelicId[] | null = null;
+    let rawEquipped: unknown[] | null = null;
     let payloadMaxSlots: number | undefined;
     if (Array.isArray(relicsPayload)) {
-      nextEquipped = relicsPayload.filter((r): r is RelicId => typeof r === 'string') as RelicId[];
+      rawEquipped = relicsPayload;
     } else if (relicsPayload && typeof relicsPayload === 'object') {
       const obj = relicsPayload as { equipped?: unknown; maxSlots?: unknown };
       if (typeof obj.maxSlots === 'number' && Number.isFinite(obj.maxSlots)) {
         payloadMaxSlots = obj.maxSlots;
       }
       if (Array.isArray(obj.equipped)) {
-        nextEquipped = obj.equipped.filter((r): r is RelicId => typeof r === 'string') as RelicId[];
+        rawEquipped = obj.equipped;
       }
     }
-    if (nextEquipped !== null) {
-      this.lastEquippedRelicsPayload = [...nextEquipped];
+    if (rawEquipped !== null) {
+      this.lastEquippedRelicsPayload.length = 0;
+      for (let i = 0; i < rawEquipped.length; i++) {
+        const r = rawEquipped[i];
+        if (typeof r === 'string') {
+          this.lastEquippedRelicsPayload.push(r as RelicId);
+        }
+      }
     }
     if (this.relicManager) {
       const effectiveMaxSlots = Math.max(
         1,
-        payloadMaxSlots ?? this.appliedPerkBonuses?.maxRelicSlots ?? this.relicManager.getMaxSlots()
+        Math.min(
+          2,
+          payloadMaxSlots ?? this.appliedPerkBonuses?.maxRelicSlots ?? this.relicManager.getMaxSlots()
+        )
       );
       this.relicManager.setMaxSlots(effectiveMaxSlots);
+      const listToEquip = this.lastEquippedRelicsPayload;
       const equipped = this.relicManager.getEquippedRelics();
-      for (const r of equipped) {
-        this.relicManager.unequipRelic(r);
+      for (let ei = 0; ei < equipped.length; ei++) {
+        const cur = equipped[ei];
+        let keep = false;
+        let acceptedCount = 0;
+        for (let ni = 0; ni < listToEquip.length && acceptedCount < effectiveMaxSlots; ni++) {
+          const cand = listToEquip[ni];
+          if (!RELIC_CATALOG[cand]) continue;
+          let isDup = false;
+          for (let pj = 0; pj < ni; pj++) {
+            if (listToEquip[pj] === cand) {
+              isDup = true;
+              break;
+            }
+          }
+          if (isDup) continue;
+          acceptedCount++;
+          if (cand === cur) {
+            keep = true;
+            break;
+          }
+        }
+        if (!keep) {
+          this.relicManager.unequipRelic(cur);
+        }
       }
-      const listToEquip = nextEquipped ?? this.lastEquippedRelicsPayload;
-      for (const r of listToEquip) {
-        this.relicManager.equipRelic(r);
+      for (let ni = 0; ni < listToEquip.length; ni++) {
+        this.relicManager.equipRelic(listToEquip[ni]);
       }
     }
     this.emitStatsUpdate();
@@ -4531,6 +4625,8 @@ export default class GameScene extends Phaser.Scene {
 
     const capturedStats = this.getStats();
     capturedStats.speed = this.getPermanentBaseSpeed();
+    capturedStats.shieldCharges = this.shieldCharges;
+    capturedStats.hasShield = this.shieldCharges > 0;
     if (this.crisisBonusBombSlotsApplied > 0) {
       capturedStats.maxBombs = Math.max(
         BASE_MAX_BOMBS,
@@ -7423,8 +7519,9 @@ export default class GameScene extends Phaser.Scene {
       }
     }
 
-    // 8. Shield visual follow
-    if (this.hasShield) {
+    // 8. Shield & Solar Overshield visual follow (single pooled Graphics slot)
+    const hasSolarOvershield = Boolean(this.relicManager?.hasSolarShield);
+    if (this.hasShield || hasSolarOvershield) {
       if (!this.shieldVisual) {
         this.shieldVisual = this.graphicsPool ? this.graphicsPool.acquire() : null;
         if (this.shieldVisual) {
@@ -7436,10 +7533,20 @@ export default class GameScene extends Phaser.Scene {
       }
       if (this.shieldVisual) {
         this.shieldVisual.clear();
-        this.shieldVisual.lineStyle(2, 0x38bdf8, 0.85);
-        this.shieldVisual.fillStyle(0x0284c7, 0.25);
-        this.shieldVisual.strokeCircle(this.player.x, this.player.y, 18);
-        this.shieldVisual.fillCircle(this.player.x, this.player.y, 18);
+        if (this.hasShield) {
+          this.shieldVisual.lineStyle(2, 0x38bdf8, 0.85);
+          this.shieldVisual.fillStyle(0x0284c7, 0.25);
+          this.shieldVisual.strokeCircle(this.player.x, this.player.y, 18);
+          this.shieldVisual.fillCircle(this.player.x, this.player.y, 18);
+        }
+        if (hasSolarOvershield) {
+          this.shieldVisual.lineStyle(2, 0xfbbf24, 0.9);
+          if (!this.hasShield) {
+            this.shieldVisual.fillStyle(0xf59e0b, 0.22);
+            this.shieldVisual.fillCircle(this.player.x, this.player.y, 20);
+          }
+          this.shieldVisual.strokeCircle(this.player.x, this.player.y, 20);
+        }
       }
     } else if (this.shieldVisual) {
       if (this.graphicsPool) {
@@ -7735,9 +7842,9 @@ export default class GameScene extends Phaser.Scene {
           : Date.now();
       const relicRes = this.relicManager.update(delta, relicNowMs, this.matchSecondsRemaining ?? 60, isOpenCorridor);
       if (relicRes.solarShieldGranted) {
-        const shieldCap = Math.max(3, this.maxShields || 1);
-        this.shieldCharges = Math.min(shieldCap, this.shieldCharges + 1);
-        this.hasShield = true;
+        if (this.player) {
+          this.spawnFloatingText(this.player.x, this.player.y - 20, '☀️ SOLAR OVERSHIELD!', '#fbbf24');
+        }
         this.emitStatsUpdate();
       }
       if (relicRes.applyEnemySlow && this.enemies) {
@@ -8640,8 +8747,10 @@ export default class GameScene extends Phaser.Scene {
             '#38bdf8'
           );
           if (this.game && this.game.events) {
-            this.game.events.emit('currency-reward', { starCandies: reward.starCandies, cosmicEssence: reward.cosmicEssence });
-            if (reward.relicReward) {
+            if (this.hasGameEventListener('currency-reward')) {
+              this.game.events.emit('currency-reward', { starCandies: reward.starCandies, cosmicEssence: reward.cosmicEssence });
+            }
+            if (reward.relicReward && this.hasGameEventListener('relic-awarded')) {
               this.game.events.emit('relic-awarded', {
                 relicId: reward.relicReward,
                 crisisType: currentCrisisType,
@@ -10946,17 +11055,21 @@ export default class GameScene extends Phaser.Scene {
     }
   }
 
+  private ensureBombIgnoringSet(bomb: Phaser.Physics.Arcade.Sprite): Set<Phaser.GameObjects.GameObject> {
+    let ignoring = bomb.getData('ignoringColliders') as Set<Phaser.GameObjects.GameObject> | undefined;
+    if (!(ignoring instanceof Set)) {
+      ignoring = new Set<Phaser.GameObjects.GameObject>();
+      bomb.setData('ignoringColliders', ignoring);
+    }
+    return ignoring;
+  }
+
   private populateBombIgnoringColliders(
     bomb: Phaser.Physics.Arcade.Sprite,
     creator?: Phaser.GameObjects.GameObject
   ): void {
-    let ignoring = bomb.getData('ignoringColliders') as Set<Phaser.GameObjects.GameObject> | undefined;
-    if (ignoring instanceof Set) {
-      ignoring.clear();
-    } else {
-      ignoring = new Set<Phaser.GameObjects.GameObject>();
-      bomb.setData('ignoringColliders', ignoring);
-    }
+    const ignoring = this.ensureBombIgnoringSet(bomb);
+    ignoring.clear();
     if (creator) {
       ignoring.add(creator);
     }
@@ -13050,18 +13163,21 @@ export default class GameScene extends Phaser.Scene {
     const hadSolarShield = Boolean(this.relicManager?.hasSolarShield);
     this.relicManager?.onPlayerDamaged();
 
-    if (this.hasShield || hadSolarShield) {
-      if (this.hasShield && !hadSolarShield) {
-        this.shieldsLostThisRun++;
-      } else if (this.hasShield && hadSolarShield && this.shieldCharges > 0) {
-        this.shieldsLostThisRun++;
-      }
-      if (this.shieldCharges > 1) {
-        this.shieldCharges--;
-        this.hasShield = true;
+    if (hadSolarShield || this.hasShield) {
+      if (hadSolarShield) {
+        // Radiant Overshield absorbs the hit FIRST without consuming Bubble Shield charges or perk shield tally
+        this.hasShield = this.shieldCharges > 0;
       } else {
-        this.shieldCharges = 0;
-        this.hasShield = false;
+        if (this.shieldCharges <= this.appliedStartingShields) {
+          this.shieldsLostThisRun++;
+        }
+        if (this.shieldCharges > 1) {
+          this.shieldCharges--;
+          this.hasShield = true;
+        } else {
+          this.shieldCharges = 0;
+          this.hasShield = false;
+        }
       }
       this.isInvulnerable = true;
       const shieldGrace = this.isMobileDevice() ? (SHIELD_INVULN_MS + 300) : SHIELD_INVULN_MS;
@@ -13235,12 +13351,27 @@ export default class GameScene extends Phaser.Scene {
     }
 
     this.isGameOver = true;
+    if (this.shieldVisual) {
+      if (this.graphicsPool) {
+        this.graphicsPool.release(this.shieldVisual);
+      } else {
+        this.shieldVisual.destroy();
+      }
+      this.shieldVisual = null;
+    }
     if (this.cameraTrauma) {
       this.cameraTrauma.addTrauma(0.60);
     }
     this.triggerHitStop(70);
-    this.player.setVelocity(0, 0);
-    this.player.anims.play('player_defeat');
+    if (this.player) {
+      this.tweens?.killTweensOf?.(this.player);
+      this.player.setScale?.(1, 1);
+      this.player.setAngle?.(0);
+      this.player.alpha = 1.0;
+      this.player.setAlpha?.(1.0);
+      this.player.setVelocity(0, 0);
+      this.player.anims.play('player_defeat');
+    }
     this.physics.pause();
     this.emitStatsUpdate();
 
@@ -13259,6 +13390,7 @@ export default class GameScene extends Phaser.Scene {
   }
 
   public getStats(): PlayerStats {
+    const solarBonus = this.relicManager?.hasSolarShield ? 1 : 0;
     return {
       speed: this.playerSpeed,
       speedLevel: this.speedLevel,
@@ -13266,8 +13398,8 @@ export default class GameScene extends Phaser.Scene {
       activeBombs: this.activeBombs,
       bombPower: this.bombPower,
       hasKick: this.hasKick,
-      hasShield: this.hasShield,
-      shieldCharges: this.shieldCharges,
+      hasShield: this.hasShield || solarBonus > 0,
+      shieldCharges: this.shieldCharges + solarBonus,
       maxShields: this.maxShields,
       extraLives: this.extraLives,
       hasWallPass: this.hasWallPass,
@@ -14052,12 +14184,7 @@ export default class GameScene extends Phaser.Scene {
           const bCol = Math.floor(b.x / TILE_SIZE);
           const bRow = Math.floor(b.y / TILE_SIZE);
           if (bRow === toRow && bCol === toCol) {
-            let ignoring = b.getData('ignoringColliders') as Set<Phaser.GameObjects.GameObject> | undefined;
-            if (!(ignoring instanceof Set)) {
-              ignoring = new Set();
-              b.setData('ignoringColliders', ignoring);
-            }
-            ignoring.add(this.player);
+            this.ensureBombIgnoringSet(b).add(this.player);
           }
         }
       }
@@ -14076,6 +14203,11 @@ export default class GameScene extends Phaser.Scene {
             this.player.setPosition(targetX, targetY);
             this.player.body?.reset(targetX, targetY);
             registerPortalDestinationBombs();
+          }
+        },
+        onStop: () => {
+          if (this.player) {
+            this.player.setScale?.(1, 1);
           }
         },
       });
@@ -14204,7 +14336,7 @@ export default class GameScene extends Phaser.Scene {
     const permBaseSpeed = this.getPermanentBaseSpeed();
     const currentStats = this.populateScratchDropStats();
     currentStats.speed = permBaseSpeed;
-    const result = applyItemEffect(type, currentStats, this);
+    const result = applyItemEffect(type, currentStats, this, this.scratchItemEffectResult);
 
     // Sync instance variables without baking transient speed or crisis bomb-slot modifiers into permanent stats
     this.recomputeEffectivePlayerSpeed(currentStats.speed);
@@ -14243,8 +14375,8 @@ export default class GameScene extends Phaser.Scene {
     this.spawnFloatingText(x, y - 8, result.label, result.color);
     this.spawnPickupParticles(x, y, result.color);
 
-    if (this.game && this.game.events) {
-      this.game.events.emit('item-collected', {
+    if (this.hasGameEventListener('item-collected')) {
+      this.game?.events?.emit('item-collected', {
         item: ITEM_DEFINITIONS[type],
         x,
         y,

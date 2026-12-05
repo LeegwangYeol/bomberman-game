@@ -3217,3 +3217,26 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - `tests/daily_cycle58_zerogc_buff_pools_titan_slam_entangled_mines_perk_shields_intents.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 `activeBuffPool`·`masteryBonusPool`·타이탄 슬램·양자 얽힘 지뢰 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
     - 전체 테스트 스위트: **2,461 / 2,461 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1137ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+
+### 59) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): `GameScene`·`CrisisManager` 전 구간 무리스너 Zero-GC 이벤트 가드·사전 동결 위기 보상·아이템 효과 스크래치 재사용·`BossHUD` 비변경 프레임 시계 호출 우회, `SOLAR_CAPACITOR` 독립 외곽 오버실드 계층 분리 및 장착 유물 상태 보존 Diffing, `SHIELD`·`ARMOR_UP` 픽업 시 오버캡 흡혈 실드 증발 차단 및 포털 워프·모드 전환·사망 시 플레이어 트랜스폼/디버프 위생 완결 (Daily Auto-Maintenance: 2026-12-06 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **전 구간 무리스너 Zero-GC 이벤트 가드, 동결 위기 보상 테이블, `BossHUD` 시계 호출 단축 및 아이템 픽업 스크래치 재사용 (`GameScene.ts`, `gameplay_mechanics.ts`, `CrisisManager.ts`, `BossHUD.ts`)**:
+       - `GameScene.hasGameEventListener(event)` 헬퍼를 도입하여 리스너가 없을 때 `'item-collected'`, `'relic-awarded'`, `'merchant-traded'`, `'currency-reward'` 페이로드 객체 생성을 100% 우회하고, `CrisisManager`의 `'crisis-triggered'`, `'crisis-stage-changed'`, `'crisis-resolved'`, `'crisis-failed'`, `'crisis-reset'` 전 생명주기 이벤트에도 `hasAnyListener()` 가드를 확장하며 `CRISIS_REWARDS` 사전 동결 상수로 `getCrisisReward()`의 런타임 객체 할당을 제거.
+       - `applyItemEffect()`에 선택적 `out?: ItemEffectResult` 스크래치 버퍼 인자를 추가하고 `GameScene.collectItem()`이 사전 할당된 `scratchItemEffectResult`를 재사용하도록 연결하여 아이템 획득 시 반환 객체 힙 할당을 제거했으며, `BossHUD.update()`에서 `!this.isDirty`일 때 매 프레임 `Date.now()` 호출을 단락 우회하고 풀링 폭탄의 `ignoringColliders` `Set` 초기화를 `ensureBombIgnoringSet()`으로 일원화.
+    2. **`SOLAR_CAPACITOR` 외곽 태양광 오버실드 계층 분리, `onRelicsUpdated` 상태 보존 Diffing 및 무손실 세이브/복원 패리티 (`GameScene.ts`, `RelicSystem.ts`)**:
+       - `SOLAR_CAPACITOR`(`relicManager.hasSolarShield`)를 영구 버블 실드(`shieldCharges`)와 독립된 외곽 오버실드 계층으로 분리하여 유물 탈부착 반복을 통한 영구 무료 실드 파밍 악용, `maxShields = 1`일 때 `SHIELD` 아이템 획득 불가 현상, 3중 실드 상태에서의 오버실드 무효화 및 단일 피격 시 이중 차감 버그를 일거에 해결.
+       - `playerDie()`에서 태양광 오버실드가 최우선으로 피격을 흡수하도록 교정하고, 기존 단일 풀링 슬롯(`shieldVisual`, `graphicsPool`) 위에 추가 할당 없이 황금빛 외곽 오버실드 링(`0xfbbf24`)을 함께 렌더링하며, `getStats()`(HUD 표기용 `+1`)와 `captureRunState()`(영구 `shieldCharges` + `relicState.hasSolarShield` 분리 저장)의 정합성을 맞춰 다회차 이어하기에서도 중복 가산이나 손실이 없도록 완결.
+       - `RelicManager.unequipRelic()`·`setMaxSlots()`에서 해제된 유물의 임시 상태(`hasSolarShield`, `solarChargeElapsedMs`, `vampiricKillStreak`)를 즉시 정리하고, `GameScene.onRelicsUpdated()`가 실제 제거된 유물만 선택 해제하도록 개선하여 2번 슬롯에 시너지 유물을 추가 장착해도 기충전된 태양광 오버실드와 흡혈 킬 스트릭이 보존되도록 수리.
+    3. **`SHIELD`·`ARMOR_UP`·`EXTRA_LIFE` 픽업 시 오버캡 실드/잔기 강등 방지 및 시작 퍽 실드 손실 집계 정밀화 (`gameplay_mechanics.ts`, `GameScene.ts`)**:
+       - `VAMPIRIC_CONFECTION`·`VAMPIRIC` 등으로 최대치를 넘어 누적된 실드(`shieldCharges = 3`) 보유 상태에서 `SHIELD` 또는 `ARMOR_UP` 아이템을 획득(펫 드론 자동 흡입 포함)할 때 실드가 `1` 또는 `2`로 역강등 증발하던 결함을 `Math.max(prev, ...)` 가드로 원천 차단.
+       - `playerDie()`에서 `shieldCharges <= appliedStartingShields`일 때만 `shieldsLostThisRun`을 증가시켜, 시작 퍽(`sugar_coating`) 초과분 보너스 흡혈 실드 소모가 시작 실드 상실로 오판되지 않도록 보강.
+    4. **포털 워프(`warpPlayer`) 도중 치명타 사망(`playerDie`) 및 전투 중 모드 전환(`onModeChanged`) 시 플레이어 트랜스폼·디버프·미끼·독안개 정리 완결 (`GameScene.ts`)**:
+       - `warpPlayer()` 축소 요요 트윈에 `onStop` 스케일 복구(`1, 1`)를 추가하고, 치명타 사망(`isGameOver = true`) 시 진행 중인 플레이어 트윈 강제 종료, 스케일/각도/알파(`1, 1`, `0`, `1.0`) 초기화 및 `shieldVisual` 풀 즉시 반납 후 `'player_defeat'` 애니메이션을 재생하여 축소·반투명 상태로 굳던 현상을 제거.
+       - `onModeChanged()` 실행 시 환경 디버프를 `activeBuffPool`로 즉시 회수하고 마스터리 타이머(`masteryBonusPool`), 독안개(`clearPoisonMist`), 대시/입력 버퍼/`phaseJitterRemaining`/`portalCooldown`/`dashDecoyTarget`, 물리 일시정지, 플레이어 스케일·틴트·속도를 일괄 초기화하도록 정규화.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle59_zerogc_solar_overshield_event_guards_item_caps_mode_hygiene.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 태양광 오버실드 충전/파괴 루프·아이템 픽업·보스 탄막·위기 단계 전환 Zero-GC 카오스 소크 테스트 전수 통과 — 13개 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,466 / 2,466 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1252ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.

@@ -449,10 +449,22 @@ export class RelicManager {
     }
   }
 
+  private clearUnequippedRelicState(relicId: RelicId): void {
+    if (relicId === RelicId.SOLAR_CAPACITOR) {
+      this.hasSolarShield = false;
+      this.solarChargeElapsedMs = 0;
+    } else if (relicId === RelicId.VAMPIRIC_CONFECTION) {
+      this.vampiricKillStreak = 0;
+    }
+  }
+
   public setMaxSlots(slots: number): void {
     this.maxSlots = Math.max(1, Math.min(2, slots));
     while (this.equippedRelics.length > this.maxSlots) {
-      this.equippedRelics.pop();
+      const removed = this.equippedRelics.pop();
+      if (removed !== undefined) {
+        this.clearUnequippedRelicState(removed);
+      }
     }
   }
 
@@ -502,6 +514,7 @@ export class RelicManager {
     const idx = this.equippedRelics.indexOf(relicId);
     if (idx === -1) return false;
     this.equippedRelics.splice(idx, 1);
+    this.clearUnequippedRelicState(relicId);
     return true;
   }
 

@@ -1,35 +1,36 @@
 # Bomberman Daily Evolution & Zero-GC Maintenance Report
-**Date:** 2026-12-05  
+**Date:** 2026-12-06  
 **Session:** `[세션명: 봄버맨 일일 무한 진화]`  
 **Environment:** Next.js 16.3.5 (Turbopack) | React 19.2.8 | Phaser 4.2.1 | TypeScript 5.8 | Node.js 25  
 **Authorization:** Absolute Autonomy Mode ("알아서 해" / "절대 허용")  
 **Execution Mode:** Lightweight Focused Single-Agent Auto-Maintenance (No Multi-Agent Swarm)  
-**Overall Status:** **100% PASS — ZERO-GC `ActiveBuff` & `MasterySpeedBonus` OBJECT POOLS, `WaveDirector` ZERO-LISTENER GUARD, `SteamToyTitanBoss` SINGLE-HIT MALLET SLAM PERSISTENCE & WALL-SAFE BOMB KNOCKBACK, QUANTUM ENTANGLED `LANDMINE`/`REMOTE_BOMB` RESUME PARITY, MID-RUN `sugar_coating` ANTI-REFILL ISOLATION, AND ENTITY DEFAULT INTENT RECOVERY (2,461/2,461 PASS)**
+**Overall Status:** **100% PASS — ZERO-GC EVENT GUARDS & SCRATCH ITEM EFFECT REUSE, `SOLAR_CAPACITOR` OUTER OVERSHIELD ISOLATION & LOSSLESS SAVE/RESUME PARITY, OVERCAPPED VAMPIRIC SHIELD PRESERVATION, AND MID-WARP / MODE-SWITCH TRANSFORM & DEBUFF HYGIENE (2,466/2,466 PASS)**
 
 ---
 
 ## 1. Executive Summary
 
-Executed scheduled unattended daily maintenance directly as a focused single agent across `WaveDirector.ts`, `PersistenceTypes.ts`, `SteamToyTitanBoss.ts`, `BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `NeutralEntities.ts`, `gameplay_mechanics.ts`, `GameScene.ts`, and `tests/daily_cycle58_zerogc_buff_pools_titan_slam_entangled_mines_perk_shields_intents.test.mjs`:
+Executed scheduled unattended daily maintenance directly as a focused single agent across `gameplay_mechanics.ts`, `CrisisManager.ts`, `BossHUD.ts`, `RelicSystem.ts`, `GameScene.ts`, and `tests/daily_cycle59_zerogc_solar_overshield_event_guards_item_caps_mode_hygiene.test.mjs`:
 
-1. **Zero-GC `ActiveBuff` & `MasterySpeedBonus` Object Pooling, Overlapping Mastery Aura Preservation & `WaveDirector` Zero-Listener Guard (`src/game/GameScene.ts`, `src/game/gameplay_mechanics.ts`, `src/game/progression/WaveDirector.ts`):**
-   - Introduced pre-allocated `activeBuffPool` (`ObjectPool<ActiveBuff>`, capacity 32) and `masteryBonusPool` (`ObjectPool`, capacity 16) in `GameScene`, replacing 23 heap literal allocations across all hazard mastery bursts, environmental debuffs, save restorations, and item buff pickups (`TIME_FREEZE`, `CLOAK`, `SPEED_SURGE`) with `upsertActiveBuff(...)` and deterministic pool reclamation on expiry, cleanse (`removeBuffById`), scene reset, and shutdown.
-   - Consolidated 11 duplicated mastery visual cleanup callbacks into `restorePlayerMasteryVisuals()` so an earlier expiring mastery burst (`THERMAL_BREAK`) never wipes the active tint or translucent aura of a still-active overlapping mastery (`MAGMA_SURF` / `DISTORTION_BARRIER`).
-   - Added `WaveDirector.hasAnyListener(event)` guards across all 8 wave/crisis/boss event emission points, eliminating transient payload object allocations when running with zero attached listeners.
+1. **Zero-GC Zero-Listener Event Guards, Frozen Crisis Rewards, `BossHUD` Non-Dirty Short-Circuit & Scratch Item Effect Reuse (`src/game/GameScene.ts`, `src/game/gameplay_mechanics.ts`, `src/game/crises/CrisisManager.ts`, `src/game/bosses/BossHUD.ts`):**
+   - Added `GameScene.hasGameEventListener(event)` guards around `'item-collected'`, `'relic-awarded'`, `'merchant-traded'`, and `'currency-reward'` emissions, and extended `CrisisManager.hasAnyListener(event)` across `'crisis-triggered'`, `'crisis-stage-changed'`, `'crisis-resolved'`, `'crisis-failed'`, and `'crisis-reset'` alongside a pre-frozen `CRISIS_REWARDS` lookup table so zero transient event/reward objects are allocated when running with zero attached listeners.
+   - Added an optional `out?: ItemEffectResult` scratch buffer parameter to `applyItemEffect(...)` and wired `GameScene.collectItem()` to a pre-allocated `scratchItemEffectResult`, eliminating per-pickup return-object heap allocations while preserving fresh-object semantics for standalone callers.
+   - Short-circuited `BossHUD.update()` on `this.isDirty` before invoking `Date.now()`, bypassing wall-clock syscalls across steady non-dirty 60 FPS frames, and unified pooled bomb `ignoringColliders` set initialization via `ensureBombIgnoringSet()`.
 
-2. **`SteamToyTitanBoss` Mallet Slam Single-Hit Checksum Persistence & Cardinal Wall-Safe Single-Knockback Bomb Slide (`src/game/bosses/SteamToyTitanBoss.ts`, `src/game/persistence/PersistenceTypes.ts`, `src/game/GameScene.ts`):**
-   - Added `malletPlayerHit` and monotonic `malletSlamId` tracking on `SteamToyTitanBoss` (persisted via `SerializedBossState.malletPlayerHit` with full checksum roundtrip), ensuring a single 400ms Mallet Slam shockwave cannot multi-hit the player across frames or across save/resume.
-   - Hardened `GameScene` radial bomb knockback with per-slam `lastTitanSlamId` deduplication and cardinal neighbor passability checks (falling back to the secondary outward cardinal corridor when an adjacent interior pillar or bomb blocks the primary axis, and preventing repeated per-frame re-knocking into walls).
+2. **`SOLAR_CAPACITOR` Outer Radiant Overshield Layer, Stateful `onRelicsUpdated` Diffing & Lossless Save/Resume Parity (`src/game/GameScene.ts`, `src/game/progression/RelicSystem.ts`):**
+   - Decoupled `SOLAR_CAPACITOR` (`relicManager.hasSolarShield`) cleanly from permanent Bubble Shield charges (`shieldCharges`): granting the corridor overshield no longer inflates `shieldCharges` (closing the unequip/re-equip permanent shield farming exploit, preventing `maxShields = 1` from blocking `SHIELD` item pickups, and ensuring full overshield protection even at 3 Bubble Shields).
+   - Updated `playerDie()` so an active Radiant Overshield absorbs incoming damage first without decrementing `shieldCharges` or incrementing `shieldsLostThisRun`, and rendered the golden radiant ring (`0xfbbf24`) on the existing single pooled `shieldVisual` (`graphicsPool`) with zero extra pool slot consumption.
+   - Cleared relic-specific state (`hasSolarShield`, `solarChargeElapsedMs`, `vampiricKillStreak`) in `RelicManager.unequipRelic()` / `setMaxSlots()` and upgraded `GameScene.onRelicsUpdated()` to diff equipped relics in-place so equipping a second relic preserves an already-charged `SOLAR_CAPACITOR` overshield or active `VAMPIRIC_CONFECTION` streak.
+   - Exposed `shieldCharges + solarBonus` in `getStats()` for live HUD accuracy while persisting permanent `shieldCharges` separately from `relicState.hasSolarShield` in `captureRunState()` for lossless, non-duplicating save/resume roundtrips.
 
-3. **Quantum Entangled `LANDMINE` & `REMOTE_BOMB` Save/Resume Parity + Cluster Sub-Bomb Slot Integrity (`src/game/GameScene.ts`):**
-   - Added `LANDMINE` arming metadata (`isLandmine`, `landmineArmed`, `armedAtMs`) to `spawnGhostBomb()` and reordered `restoreFromSavedState` bomb variant flag restoration ahead of visual tint branching so Quantum Entangled Ghost `REMOTE_BOMB` and `LANDMINE` instances retain remote detonation and proximity trigger behavior (including `0.28` stealth alpha when armed) after save/resume.
-   - Guarded `restoreFromSavedState` with `!isClusterSub` alongside `!isGhost` when counting `activeBombs`, preventing partial/minimal cluster sub-bomb snapshots from permanently consuming player bomb slots.
+3. **Overcapped Vampiric Shield & Extra-Life Preservation on Item Pickups & `shieldsLostThisRun` Perk Accuracy (`src/game/gameplay_mechanics.ts`, `src/game/GameScene.ts`):**
+   - Guarded `SHIELD`, `ARMOR_UP`, and `EXTRA_LIFE` in `applyItemEffect()` with `Math.max(prev, ...)` so picking up a power-up (including via `PetDroneAlly` item vacuum) never downgrades stacked `VAMPIRIC_CONFECTION` / `VAMPIRIC` overshields (`3 -> 1` or `3 -> 2`) or bonus lives.
+   - Refined `playerDie()` so `shieldsLostThisRun` only increments when `shieldCharges <= appliedStartingShields`, preventing loss of bonus Vampiric shields above the starting perk tier from falsely marking `sugar_coating` shields as spent.
 
-4. **Mid-Run `sugar_coating` Anti-Refill Exploit Isolation, Entity `defaultIntentGlyph` Stun/Taunt Recovery & `GummyBearBoss` Cub Isolation (`src/game/GameScene.ts`, `src/game/entities/BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `NeutralEntities.ts`):**
-   - Tracked `appliedStartingShields` and `shieldsLostThisRun` across `create()`, `playerDie()`, `onPerksUpdated()`, and save restoration so purchasing unrelated perks mid-run never refills spent `sugar_coating` shields while genuine mid-run `sugar_coating` tier upgrades (`1 -> 2`) grant only the newly unlocked `+1` delta.
-   - Added `defaultIntentGlyph` on `BaseEntity` and archetype subclasses (`TankEnemy`, `GhostEnemy`, `SplitterEnemy`, `MiniSplitterEnemy`, `MiniBomberAlly`, `PetDroneAlly`, `ShieldGuardAlly`, `MerchantNPC`, `CritterNPC`) so stun and Aegis taunt (`💢`) expirations automatically restore each entity's passive Tier-3 intent badge.
-   - Bounded `GummyBearBoss` cub relinking on save resume by `activeCubCount` (preventing unrelated `SplitterEnemy` mini-slimes from being hijacked when `activeCubCount === 0`) and restored standard `0x84cc16` lime tint on detached cubs in `dismissBoss()`.
-   - Added 5 permanent regression & 10,000-frame Zero-GC chaos soak tests (`Cycle 58.1`–`58.5`) verifying 100% `ObjectPool` invariants and zero capacity expansion.
+4. **Mid-Warp & Mid-Combat Player Transform, Debuff, Decoy & Poison Mist Hygiene (`src/game/GameScene.ts`):**
+   - Added an `onStop` scale restoration guard (`setScale(1, 1)`) on `warpPlayer()` portal tweens, and updated lethal `playerDie()` (`isGameOver = true`) to kill in-flight player tweens, reset scale/angle/alpha (`1, 1`, `0`, `1.0`), and immediately release `shieldVisual` back to `graphicsPool` before playing `'player_defeat'`.
+   - Aligned `onModeChanged()` with `onResumeRunState()` to purge active environmental debuffs back to `activeBuffPool`, reclaim mastery speed timers to `masteryBonusPool`, clear `poisonMist`, reset dash/buffer/phaseJitter/portalCooldown/`dashDecoyTarget`, unpause `physics.world`, and restore player transform & tint.
+   - Added 5 permanent regression & 10,000-frame Zero-GC chaos soak tests (`Cycle 59.1`–`59.5`) verifying 100% `ObjectPool` invariants and zero capacity expansion across all 13 scene and boss pools.
 
 ---
 
@@ -37,8 +38,8 @@ Executed scheduled unattended daily maintenance directly as a focused single age
 
 | Metric | Target | Measured Result | Verdict |
 | :--- | :---: | :---: | :---: |
-| **Automated Test Suite (`npm test`)** | 100% Pass | **2,461 / 2,461 Passed (0 Failures, 0 Skips, +5 New Tests)** | ✅ **PASS** |
+| **Automated Test Suite (`npm test`)** | 100% Pass | **2,466 / 2,466 Passed (0 Failures, 0 Skips, +5 New Tests)** | ✅ **PASS** |
 | **TypeScript Static Check (`npx tsc --noEmit`)** | 0 Errors | **0 Errors (Exit Code 0)** | ✅ **PASS** |
 | **ESLint Quality Gate (`npm run lint`)** | 0 Errors | **0 Errors, 0 Warnings (Exit Code 0)** | ✅ **PASS** |
-| **Production Build (`npm run build`)** | Exit 0 | **Compiled Cleanly in 1137ms, 4/4 Static Routes Prerendered** | ✅ **PASS** |
+| **Production Build (`npm run build`)** | Exit 0 | **Compiled Cleanly in 1252ms, 4/4 Static Routes Prerendered** | ✅ **PASS** |
 | **Delivery Quota Protection** | `[skip ci]` | **Single `[skip ci]` commit pushed to `origin/main`** | ✅ **SAFE** |

@@ -45,6 +45,58 @@ const STAGE_NAMES: Record<CrisisStage, string> = Object.freeze({
   [CrisisStage.FAILED]: 'Catastrophic Collapse (Failed)',
 });
 
+const CRISIS_REWARDS: Readonly<Record<CrisisType, Readonly<CrisisResolutionReward>>> = Object.freeze({
+  [CrisisType.PASTEL_VOID]: Object.freeze({
+    crisisType: CrisisType.PASTEL_VOID,
+    scoreAwarded: 5000,
+    relicReward: RelicId.VOID_SINGULARITY_LENS,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+  [CrisisType.CLOCKWORK_REBELLION]: Object.freeze({
+    crisisType: CrisisType.CLOCKWORK_REBELLION,
+    scoreAwarded: 5000,
+    relicReward: RelicId.CLOCKWORK_SPRING,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+  [CrisisType.ORBITAL_BOMBARDMENT]: Object.freeze({
+    crisisType: CrisisType.ORBITAL_BOMBARDMENT,
+    scoreAwarded: 5000,
+    relicReward: RelicId.ORBITAL_TARGETING_CORE,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+  [CrisisType.SOLAR_FLARES]: Object.freeze({
+    crisisType: CrisisType.SOLAR_FLARES,
+    scoreAwarded: 5000,
+    relicReward: RelicId.SOLAR_CAPACITOR,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+  [CrisisType.CREEPING_LAVA]: Object.freeze({
+    crisisType: CrisisType.CREEPING_LAVA,
+    scoreAwarded: 5000,
+    relicReward: RelicId.PYROCLASTIC_PRISM,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+  [CrisisType.DIMENSIONAL_RIFTS]: Object.freeze({
+    crisisType: CrisisType.DIMENSIONAL_RIFTS,
+    scoreAwarded: 5000,
+    relicReward: RelicId.QUANTUM_WARP_PRISM,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+  [CrisisType.PSYCHIC_INVASION]: Object.freeze({
+    crisisType: CrisisType.PSYCHIC_INVASION,
+    scoreAwarded: 5000,
+    relicReward: RelicId.PSIONIC_FEEDBACK_CRYSTAL,
+    starCandies: 35,
+    cosmicEssence: 15,
+  }),
+});
+
 export class CrisisManager {
   private crisesRegistry: Map<CrisisType, ICrisis> = new Map();
   private readonly _registeredTypes: CrisisType[] = [];
@@ -208,7 +260,9 @@ export class CrisisManager {
     this.activeCrisis = crisis;
     this.activeCrisis.init();
     this.previousStage = CrisisStage.WHISPERS;
-    this.emit('crisis-triggered', { crisisType: type, crisisName: crisis.name });
+    if (this.hasAnyListener('crisis-triggered')) {
+      this.emit('crisis-triggered', { crisisType: type, crisisName: crisis.name });
+    }
   }
 
   public getStatus(): CrisisStatus {
@@ -224,34 +278,41 @@ export class CrisisManager {
     const status = this.activeCrisis.getStatus();
 
     if (status.stage !== this.previousStage) {
-      this.emit('crisis-stage-changed', {
-        crisisType: status.crisisType,
-        stage: status.stage,
-        previousStage: this.previousStage,
-      });
+      const prevStage = this.previousStage;
       this.previousStage = status.stage;
+      if (this.hasAnyListener('crisis-stage-changed')) {
+        this.emit('crisis-stage-changed', {
+          crisisType: status.crisisType,
+          stage: status.stage,
+          previousStage: prevStage,
+        });
+      }
     }
 
     if (status.isVictorious && status.stage === CrisisStage.RESOLVED) {
       if (!this.hasCountedResolution) {
         this.totalCrisesResolved++;
         this.hasCountedResolution = true;
-        const reward = status.crisisType ? this.getCrisisReward(status.crisisType) : null;
-        this.emit('crisis-resolved', {
-          crisisType: status.crisisType,
-          totalCrisesResolved: this.totalCrisesResolved,
-          scoreAwarded: reward?.scoreAwarded ?? 5000,
-          relicReward: reward?.relicReward ?? RelicId.VOID_SINGULARITY_LENS,
-          starCandies: reward?.starCandies ?? 35,
-          cosmicEssence: reward?.cosmicEssence ?? 15,
-        });
+        if (this.hasAnyListener('crisis-resolved')) {
+          const reward = status.crisisType ? this.getCrisisReward(status.crisisType) : null;
+          this.emit('crisis-resolved', {
+            crisisType: status.crisisType,
+            totalCrisesResolved: this.totalCrisesResolved,
+            scoreAwarded: reward?.scoreAwarded ?? 5000,
+            relicReward: reward?.relicReward ?? RelicId.VOID_SINGULARITY_LENS,
+            starCandies: reward?.starCandies ?? 35,
+            cosmicEssence: reward?.cosmicEssence ?? 15,
+          });
+        }
       }
     } else if (status.isDefeated && status.stage === CrisisStage.FAILED) {
       if (!this.hasEmittedFailure) {
         this.hasEmittedFailure = true;
-        this.emit('crisis-failed', {
-          crisisType: status.crisisType,
-        });
+        if (this.hasAnyListener('crisis-failed')) {
+          this.emit('crisis-failed', {
+            crisisType: status.crisisType,
+          });
+        }
       }
     }
 
@@ -396,19 +457,12 @@ export class CrisisManager {
   }
 
   public getCrisisReward(type: CrisisType): CrisisResolutionReward {
-    let relic: RelicId = RelicId.VOID_SINGULARITY_LENS;
-    if (type === CrisisType.CLOCKWORK_REBELLION) relic = RelicId.CLOCKWORK_SPRING;
-    else if (type === CrisisType.ORBITAL_BOMBARDMENT) relic = RelicId.ORBITAL_TARGETING_CORE;
-    else if (type === CrisisType.SOLAR_FLARES) relic = RelicId.SOLAR_CAPACITOR;
-    else if (type === CrisisType.CREEPING_LAVA) relic = RelicId.PYROCLASTIC_PRISM;
-    else if (type === CrisisType.DIMENSIONAL_RIFTS) relic = RelicId.QUANTUM_WARP_PRISM;
-    else if (type === CrisisType.PASTEL_VOID) relic = RelicId.VOID_SINGULARITY_LENS;
-    else if (type === CrisisType.PSYCHIC_INVASION) relic = RelicId.PSIONIC_FEEDBACK_CRYSTAL;
-
+    const cached = CRISIS_REWARDS[type];
+    if (cached) return cached;
     return {
       crisisType: type,
       scoreAwarded: 5000,
-      relicReward: relic,
+      relicReward: RelicId.VOID_SINGULARITY_LENS,
       starCandies: 35,
       cosmicEssence: 15,
     };
@@ -421,15 +475,17 @@ export class CrisisManager {
       if (!this.hasCountedResolution) {
         this.totalCrisesResolved++;
         this.hasCountedResolution = true;
-        const reward = this.getCrisisReward(type);
-        this.emit('crisis-resolved', {
-          crisisType: type,
-          totalCrisesResolved: this.totalCrisesResolved,
-          scoreAwarded: reward.scoreAwarded,
-          relicReward: reward.relicReward,
-          starCandies: reward.starCandies,
-          cosmicEssence: reward.cosmicEssence,
-        });
+        if (this.hasAnyListener('crisis-resolved')) {
+          const reward = this.getCrisisReward(type);
+          this.emit('crisis-resolved', {
+            crisisType: type,
+            totalCrisesResolved: this.totalCrisesResolved,
+            scoreAwarded: reward.scoreAwarded,
+            relicReward: reward.relicReward,
+            starCandies: reward.starCandies,
+            cosmicEssence: reward.cosmicEssence,
+          });
+        }
       }
     }
   }
@@ -443,27 +499,33 @@ export class CrisisManager {
       if (!this.hasCountedResolution) {
         this.totalCrisesResolved++;
         this.hasCountedResolution = true;
-        const reward = this.getCrisisReward(type);
-        this.emit('crisis-resolved', {
-          crisisType: type,
-          totalCrisesResolved: this.totalCrisesResolved,
-          scoreAwarded: reward.scoreAwarded,
-          relicReward: reward.relicReward,
-          starCandies: reward.starCandies,
-          cosmicEssence: reward.cosmicEssence,
-        });
+        if (this.hasAnyListener('crisis-resolved')) {
+          const reward = this.getCrisisReward(type);
+          this.emit('crisis-resolved', {
+            crisisType: type,
+            totalCrisesResolved: this.totalCrisesResolved,
+            scoreAwarded: reward.scoreAwarded,
+            relicReward: reward.relicReward,
+            starCandies: reward.starCandies,
+            cosmicEssence: reward.cosmicEssence,
+          });
+        }
       }
     } else if (result === 'failed') {
       this.activeCrisis.failCrisis(message);
       if (!this.hasEmittedFailure) {
         this.hasEmittedFailure = true;
-        this.emit('crisis-failed', {
-          crisisType: type,
-        });
+        if (this.hasAnyListener('crisis-failed')) {
+          this.emit('crisis-failed', {
+            crisisType: type,
+          });
+        }
       }
     } else {
       this.activeCrisis.reset();
-      this.emit('crisis-reset', null);
+      if (this.hasAnyListener('crisis-reset')) {
+        this.emit('crisis-reset', null);
+      }
     }
     this.activeCrisis = null;
     this.hasEmittedFailure = false;

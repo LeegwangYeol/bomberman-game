@@ -815,14 +815,36 @@ function findActiveBuff(buffs: ActiveBuff[], id: string): ActiveBuff | undefined
   return undefined;
 }
 
+export interface ItemEffectResult {
+  upgraded: boolean;
+  label: string;
+  color: string;
+}
+
+function writeItemEffectResult(
+  out: ItemEffectResult | undefined,
+  upgraded: boolean,
+  label: string,
+  color: string
+): ItemEffectResult {
+  if (out) {
+    out.upgraded = upgraded;
+    out.label = label;
+    out.color = color;
+    return out;
+  }
+  return { upgraded, label, color };
+}
+
 /**
  * Apply Item Effect for all 24 items with genuine stat/buff mutations
  */
 export function applyItemEffect(
   itemType: ItemType,
   stats: PlayerStats,
-  scene?: unknown
-): { upgraded: boolean; label: string; color: string } {
+  scene?: unknown,
+  out?: ItemEffectResult
+): ItemEffectResult {
   const isEpic = ITEM_DEFINITIONS[itemType]?.rarity === 'epic';
   stats.score += isEpic ? 500 : 100;
 
@@ -847,7 +869,7 @@ export function applyItemEffect(
       stats.speed = Math.min(MAX_PLAYER_SPEED, stats.speed + SPEED_UP_DELTA);
       stats.speedLevel = calculateSpeedLevel(stats.speed);
       if (stats.itemsCollected) stats.itemsCollected.speedUp++;
-      return { upgraded: stats.speed > prev, label: '+SPEED!', color: def.color };
+      return writeItemEffectResult(out, stats.speed > prev, '+SPEED!', def.color);
     }
     case 'BOMB_UP': {
       const prev = stats.maxBombs;
@@ -860,46 +882,46 @@ export function applyItemEffect(
           : MAX_BOMBS_CAP;
       stats.maxBombs = Math.max(prev, Math.min(effectiveCap, prev + 1));
       if (stats.itemsCollected) stats.itemsCollected.bombUp++;
-      return { upgraded: stats.maxBombs > prev, label: '+BOMB!', color: def.color };
+      return writeItemEffectResult(out, stats.maxBombs > prev, '+BOMB!', def.color);
     }
     case 'FIRE_UP': {
       const prev = stats.bombPower;
       stats.bombPower = Math.min(MAX_BOMB_POWER_CAP, stats.bombPower + 1);
       if (stats.itemsCollected) stats.itemsCollected.fireUp++;
-      return { upgraded: stats.bombPower > prev, label: '+FIRE!', color: def.color };
+      return writeItemEffectResult(out, stats.bombPower > prev, '+FIRE!', def.color);
     }
     case 'MEGA_FIRE': {
       const prev = stats.bombPower;
       stats.bombPower = MAX_BOMB_POWER_CAP;
-      return { upgraded: stats.bombPower > prev, label: 'MAX FIRE POWER!', color: def.color };
+      return writeItemEffectResult(out, stats.bombPower > prev, 'MAX FIRE POWER!', def.color);
     }
     case 'ARMOR_UP': {
-      stats.maxShields = 2;
+      stats.maxShields = Math.max(2, stats.maxShields || 1);
       const prev = stats.shieldCharges || 0;
-      stats.shieldCharges = Math.min(2, prev + 1);
+      stats.shieldCharges = Math.max(prev, Math.min(stats.maxShields, prev + 1));
       stats.hasShield = true;
-      return { upgraded: stats.shieldCharges > prev, label: 'ARMOR UP (+1 SHIELD)!', color: def.color };
+      return writeItemEffectResult(out, stats.shieldCharges > prev, 'ARMOR UP (+1 SHIELD)!', def.color);
     }
     case 'BLAST_RESIST': {
       const prev = stats.hasBlastResist;
       stats.hasBlastResist = true;
-      return { upgraded: !prev, label: 'BLAST RESIST!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'BLAST RESIST!', def.color);
     }
     case 'KICK': {
       const prev = stats.hasKick;
       stats.hasKick = true;
       if (stats.itemsCollected) stats.itemsCollected.kick++;
-      return { upgraded: !prev, label: 'BOMB KICK!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'BOMB KICK!', def.color);
     }
     case 'WALL_PASS': {
       const prev = stats.hasWallPass;
       stats.hasWallPass = true;
-      return { upgraded: !prev, label: 'WALL PASS!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'WALL PASS!', def.color);
     }
     case 'BOMB_PASS': {
       const prev = stats.hasBombPass;
       stats.hasBombPass = true;
-      return { upgraded: !prev, label: 'BOMB PASS!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'BOMB PASS!', def.color);
     }
       case 'TIME_FREEZE': {
       const existing = findActiveBuff(stats.activeBuffs, 'TIME_FREEZE');
@@ -943,25 +965,25 @@ export function applyItemEffect(
         s.setActiveBombsFrozen?.(true);
         s.cameras?.main?.flash?.(200, 250, 204, 21);
       }
-      return { upgraded: true, label: 'TIME FREEZE (4s)!', color: def.color };
+      return writeItemEffectResult(out, true, 'TIME FREEZE (4s)!', def.color);
     }
     case 'MAGNET': {
       const prev = stats.hasMagnet;
       stats.hasMagnet = true;
-      return { upgraded: !prev, label: 'ITEM MAGNET!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'ITEM MAGNET!', def.color);
     }
     case 'EXTRA_LIFE': {
       const prev = stats.extraLives || 0;
-      stats.extraLives = Math.min(3, prev + 1);
-      return { upgraded: stats.extraLives > prev, label: '1-UP EXTRA LIFE!', color: def.color };
+      stats.extraLives = Math.max(prev, Math.min(3, prev + 1));
+      return writeItemEffectResult(out, stats.extraLives > prev, '1-UP EXTRA LIFE!', def.color);
     }
     case 'SHIELD': {
       stats.hasShield = true;
       const maxS = stats.maxShields || 1;
       const prev = stats.shieldCharges || 0;
-      stats.shieldCharges = Math.min(maxS, prev + 1);
+      stats.shieldCharges = Math.max(prev, Math.min(maxS, prev + 1));
       if (stats.itemsCollected) stats.itemsCollected.shield++;
-      return { upgraded: true, label: 'SHIELD ON!', color: def.color };
+      return writeItemEffectResult(out, true, 'SHIELD ON!', def.color);
     }
     case 'CLOAK': {
       const existing = findActiveBuff(stats.activeBuffs, 'CLOAK');
@@ -1000,12 +1022,12 @@ export function applyItemEffect(
         s.isCloaked = true;
         s.player?.setAlpha?.(0.35);
       }
-      return { upgraded: true, label: 'CLOAK (6s)!', color: def.color };
+      return writeItemEffectResult(out, true, 'CLOAK (6s)!', def.color);
     }
     case 'DEFLECTOR': {
       const prev = stats.hasBlastDeflector;
       stats.hasBlastDeflector = true;
-      return { upgraded: !prev, label: 'BLAST DEFLECTOR!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'BLAST DEFLECTOR!', def.color);
     }
     case 'SPEED_SURGE': {
       const existing = findActiveBuff(stats.activeBuffs, 'SPEED_SURGE');
@@ -1039,12 +1061,12 @@ export function applyItemEffect(
           });
         }
       }
-      return { upgraded: true, label: 'SPEED SURGE (8s)!', color: def.color };
+      return writeItemEffectResult(out, true, 'SPEED SURGE (8s)!', def.color);
     }
     case 'VAMPIRIC': {
       const prev = stats.hasVampiric;
       stats.hasVampiric = true;
-      return { upgraded: !prev, label: 'VAMPIRIC SIPHON!', color: def.color };
+      return writeItemEffectResult(out, !prev, 'VAMPIRIC SIPHON!', def.color);
     }
     case 'PIERCING_BOMB':
     case 'REMOTE_BOMB':
@@ -1055,7 +1077,7 @@ export function applyItemEffect(
     case 'POISON_MIST': {
       const prev = stats.activeBombType;
       stats.activeBombType = itemType;
-      return { upgraded: prev !== itemType, label: `${def.badge}!`, color: def.color };
+      return writeItemEffectResult(out, prev !== itemType, `${def.badge}!`, def.color);
     }
   }
 }

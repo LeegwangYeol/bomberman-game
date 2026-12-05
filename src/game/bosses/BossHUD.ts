@@ -271,9 +271,11 @@ export class BossHUD {
       this.isDirty = true;
     }
 
-    const now = Date.now();
-    if (this.isDirty && now - this.lastEmitTime >= this.emitIntervalMs) {
-      this.emitState(false);
+    if (this.isDirty) {
+      const now = Date.now();
+      if (now - this.lastEmitTime >= this.emitIntervalMs) {
+        this.emitState(false, now);
+      }
     }
   }
 
@@ -420,8 +422,8 @@ export class BossHUD {
     }
   }
 
-  private emitState(force: boolean): void {
-    const now = Date.now();
+  private emitState(force: boolean, nowOverride?: number): void {
+    const now = nowOverride !== undefined ? nowOverride : Date.now();
     if (!force && now - this.lastEmitTime < this.emitIntervalMs) {
       this.isDirty = true;
       return;
