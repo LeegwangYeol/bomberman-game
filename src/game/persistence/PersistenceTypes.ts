@@ -103,6 +103,7 @@ export interface SerializedEntity {
   dashRemainingMs?: number;
   dashDirX?: number;
   dashDirY?: number;
+  isBossMinion?: boolean;
 }
 
 export interface SerializedItem {

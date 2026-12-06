@@ -242,8 +242,13 @@ export class OverheadUIManager {
 
       let alpha: number;
       if (!immediate && delta > 0) {
-        const lerpFactor = Math.min(1.0, delta * 0.015);
-        alpha = entity.overheadUI.currentAlpha + (targetAlpha - entity.overheadUI.currentAlpha) * lerpFactor;
+        const diff = targetAlpha - entity.overheadUI.currentAlpha;
+        if (Math.abs(diff) <= 1e-4) {
+          alpha = targetAlpha;
+        } else {
+          const lerpFactor = Math.min(1.0, delta * 0.015);
+          alpha = entity.overheadUI.currentAlpha + diff * lerpFactor;
+        }
       } else {
         alpha = targetAlpha;
       }

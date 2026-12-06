@@ -3240,3 +3240,25 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - `tests/daily_cycle59_zerogc_solar_overshield_event_guards_item_caps_mode_hygiene.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 태양광 오버실드 충전/파괴 루프·아이템 픽업·보스 탄막·위기 단계 전환 Zero-GC 카오스 소크 테스트 전수 통과 — 13개 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
     - 전체 테스트 스위트: **2,466 / 2,466 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1252ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+
+### 60) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): `OverheadUI` 인텐트·알파 더티 체크 및 해저드/킥 슬라이드 무클로저·무할당화, 풀링 엔티티 `spawnGeneration` 세대 격리 기반 이전 생애 폭탄 오작동 원천 차단, `GummyBearBoss` 혼재 미니언 세이브/복원 정체성 보존 및 `activeCubCount` 영구 소프트락 방어, 비치명 피격 깜빡임 트윈 중단 시 알파 복구 완결 (Daily Auto-Maintenance: 2026-12-07 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **`OverheadUI` `setIntent`·`setAlpha` 더티 체크, 알파 수렴 스냅 및 해저드·물리 핫패스 클로저/`Set` 무할당화 (`OverheadUI.ts`, `OverheadUIManager.ts`, `gameplay_mechanics.ts`, `GameScene.ts`, `BaseEntity.ts`)**:
+       - `OverheadUI`에 `lastRenderedIntentGlyph`, `lastRenderedIntentVisible`, `lastRenderedAlpha` 캐시 가드를 추가하고 `OverheadUIManager.update()`의 알파 보간 수렴 임계치(`1e-4`) 스냅을 적용하여, 정적 상태 엔티티들의 매 60 FPS `Text.setText()` 캔버스 재측정 및 중복 `setAlpha()` 호출을 0회로 단축.
+       - `GameScene.scheduleDebuffTintClear()`를 무클로저 `onDebuffTintTimerExpired(key)` 디스패처로 연결하고 `applyMasterySpeedBurst()`가 배율 수치를 직접 수용하도록 확장(기존 함수형 콜백 하위 호환 100% 유지)하여 해저드 타일 체류 시 발생하던 20개 구간의 매 프레임 클로저 할당을 제거했으며, `update()` 내부 `SteamToyTitanBoss` 폭탄 넉백 판정 클로저를 `isBombKnockbackNeighborOpen()` 메서드로 추출.
+       - `simulateBombKickSlide()`의 기본/폴백 `new Set()` 할당을 불변 공유 `EMPTY_TILE_KEY_SET`으로 대체하고 `rollItemDrop()` 숫자 시드 호출 시 래퍼 클로저 할당 및 `BaseEntity.takeDamage()` 치명타(`hp <= 0`) 시 즉시 파괴되던 불필요 i-frame 깜빡임 트윈 생성을 제거.
+    2. **풀링 엔티티 `spawnGeneration` 부활 세대 추적을 통한 이전 생애 잔류 폭탄 소유권 오염 차단 (`BaseEntity.ts`, `EnemyEntities.ts`, `AllyEntities.ts`, `GameScene.ts`)**:
+       - `BaseEntity`에 풀 부활(`reset()` / `reviveAt()`)마다 단조 증가하는 `spawnGeneration` 카운터를 도입하고 적·아군 폭탄(`placeEnemyBomb`, `placeAllyBomb`, `onResumeRunState`, `resetPooledBombState`)에 `ownerSpawnGen`을 기록.
+       - 폭발·EMP 해제·코스믹 퓨전 흡수·일괄 정리 시 `releaseBombOwnerCapacity()`가 `ownerSpawnGen === spawnGeneration` 및 생존 여부를 대조하고 `onBombExploded()`에도 생존 가드를 추가하여, 사망 후 재부활한 `BomberEnemy`·`ChaserEnemy`·`MiniBomberAlly`가 직전 생애 폭탄 폭발로 인해 새 생애의 `activeBombs`가 조기 차감되거나 회피 경로(`escapePath`, `EVADING`)가 강제 해제되어 자폭하던 결함을 원천 차단.
+    3. **`GummyBearBoss` 혼재 미니언(`isBossMinion`) 세이브/복원 정체성 격리 및 빈 전장 `activeCubCount` 소프트락 방어 (`PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `SerializedEntity`에 선택적 `isBossMinion?: boolean` 플래그(`Boolean(baseEnt?.bossOwnerRef)`일 때만 기록)를 추가하여 `onResumeRunState()` 시 일반 초록 `SplitterEnemy` 미니 슬라임(`0x84cc16`)을 보스 컵으로 오인 납치하지 않고 실제 진홍색 거미베어 컵(`0xf43f5e`)만 정확히 재연결(구버전 스냅샷 폴백 호환 유지).
+       - `state.activeEntities` 배열이 포함된 스냅샷 복원 시 실제 연결된 생존 컵 수(`linkedCubs`)로 `activeCubCount`를 엄밀히 동기화하여, 컵 전멸/부재 상태에서 `activeCubCount = 4`가 남아 이후 보스가 영구적으로 컵을 소환하지 못하던 소프트락을 해결.
+    4. **비치명 피격 보호(실드·잔기·세컨드 윈드) 및 엔티티 피격 깜빡임 트윈 강제 중단 시 알파 복구 위생 (`GameScene.ts`, `BaseEntity.ts`)**:
+       - `playerDie()`의 실드 흡수·보너스 잔기·세컨드 윈드 깜빡임 트윈 생성 전 `killTweensOf(this.player)`로 중첩 충돌을 제거하고 `onStop` 알파 복구 핸들러(은신 시 `0.35`, 기본 `1.0`) 및 `BaseEntity.takeDamage()` 생존 피격 트윈 `onStop` 복구를 추가하여 모드 전환·워프 등으로 트윈이 중단되어도 반투명(`0.3`) 고착이 발생하지 않도록 보장.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle60_zerogc_gummy_cubs_bomb_owner_gen_overhead_dirty_soak.test.mjs` 신규 구축 (6대 통합 회귀 시나리오 및 10,000프레임 거미베어 보스 컵·스팀토이 타이탄 폭탄 넉백·풀링 폭탄병/아군 재부활·오버헤드 UI Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,472 / 2,472 PASS (100% 통과, 0 실패, 0 스킵, +6 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1146ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.

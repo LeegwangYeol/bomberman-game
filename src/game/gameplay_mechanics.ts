@@ -733,23 +733,23 @@ export function rollItemDrop(
   dropRateBonus: number = 0,
   maxBombsCap: number = MAX_BOMBS_CAP
 ): ItemType | null {
-  const getRandom = typeof rng === 'function' ? rng : () => rng;
+  const isFnRng = typeof rng === 'function';
 
   // Chests guarantee 100% Rare or Epic drop
   const isChest = blockType === 'CHEST' || blockType === 'TILE_CHEST';
   if (!isChest) {
     const safeBonus = Number.isFinite(dropRateBonus) ? Math.max(0, Math.min(0.50, dropRateBonus)) : 0;
     const effectiveDropRate = Math.min(0.95, ITEM_DROP_RATE + safeBonus);
-    const dropRoll = getRandom();
+    const dropRoll = isFnRng ? rng() : rng;
     if (dropRoll >= effectiveDropRate) return null;
   }
 
   let tier: ItemRarity;
   if (isChest) {
     // 72% Rare, 28% Epic
-    tier = getRandom() < 0.72 ? 'rare' : 'epic';
+    tier = (isFnRng ? rng() : rng) < 0.72 ? 'rare' : 'epic';
   } else {
-    const tierRoll = getRandom();
+    const tierRoll = isFnRng ? rng() : rng;
     if (tierRoll < 0.60) {
       tier = 'common';
     } else if (tierRoll < 0.82) {
@@ -796,7 +796,7 @@ export function rollItemDrop(
   for (let i = 0; i < pool.length; i++) {
     totalWeight += pool[i].weight;
   }
-  let roll = getRandom() * totalWeight;
+  let roll = (isFnRng ? rng() : rng) * totalWeight;
   for (let i = 0; i < pool.length; i++) {
     const entry = pool[i];
     if (roll < entry.weight) {
@@ -1118,6 +1118,8 @@ export interface BombKickSlideResult {
  * Simulate Bomb Kick Slide Trajectory
  * Supports wall rebounds, continuous swept path, clean tile snapping, and immediate detonation on enemy impact.
  */
+const EMPTY_TILE_KEY_SET: Set<string> = new Set<string>();
+
 export function simulateBombKickSlide(
   startCol: number,
   startRow: number,
@@ -1126,7 +1128,7 @@ export function simulateBombKickSlide(
   map: number[][],
   bombTilesOrOptions?: Set<string> | BombKickSlideOptions,
   maxReboundsParam: number = 0,
-  enemyTilesParam: Set<string> = new Set()
+  enemyTilesParam?: Set<string>
 ): BombKickSlideResult {
   let bombTiles: Set<string>;
   let enemyTiles: Set<string>;
@@ -1135,14 +1137,14 @@ export function simulateBombKickSlide(
   if (bombTilesOrOptions instanceof Set) {
     bombTiles = bombTilesOrOptions;
     maxRebounds = maxReboundsParam;
-    enemyTiles = enemyTilesParam;
+    enemyTiles = enemyTilesParam || EMPTY_TILE_KEY_SET;
   } else if (bombTilesOrOptions && typeof bombTilesOrOptions === 'object') {
-    bombTiles = bombTilesOrOptions.bombTiles || new Set();
-    enemyTiles = bombTilesOrOptions.enemyTiles || new Set();
+    bombTiles = bombTilesOrOptions.bombTiles || EMPTY_TILE_KEY_SET;
+    enemyTiles = bombTilesOrOptions.enemyTiles || EMPTY_TILE_KEY_SET;
     maxRebounds = bombTilesOrOptions.maxRebounds || 0;
   } else {
-    bombTiles = new Set();
-    enemyTiles = new Set();
+    bombTiles = EMPTY_TILE_KEY_SET;
+    enemyTiles = EMPTY_TILE_KEY_SET;
     maxRebounds = 0;
   }
 

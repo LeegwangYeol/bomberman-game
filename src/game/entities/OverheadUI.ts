@@ -69,6 +69,9 @@ export class OverheadUI {
   private lastRenderedFaction?: EntityFaction;
   private lastRenderedColor?: number;
   private lastRenderedVisible: boolean = true;
+  private lastRenderedIntentGlyph?: string;
+  private lastRenderedIntentVisible?: boolean;
+  private lastRenderedAlpha: number = -1;
 
   private readonly _cachedRenderLayersBase: OverheadRenderLayers = {
     tier1_hp: { x: 0, y: 0, width: 24, height: 4, ratio: 1, segments: 1 },
@@ -116,6 +119,9 @@ export class OverheadUI {
     this.lastRenderedFaction = undefined;
     this.lastRenderedColor = undefined;
     this.lastRenderedVisible = true;
+    this.lastRenderedIntentGlyph = undefined;
+    this.lastRenderedIntentVisible = undefined;
+    this.lastRenderedAlpha = -1;
   }
 
   private acquireRenderObjects(): void {
@@ -228,7 +234,10 @@ export class OverheadUI {
       if (typeof this.indicator.setDepth === 'function') {
         this.indicator.setDepth(RENDER_DEPTH.ENTITY_Y_BASE + RENDER_DEPTH.OFFSET_INTENT_BADGE);
       }
+      this.lastRenderedIntentGlyph = '';
+      this.lastRenderedIntentVisible = false;
     }
+    this.lastRenderedAlpha = this.currentAlpha;
   }
 
   /**
@@ -389,6 +398,8 @@ export class OverheadUI {
     if (this.isDestroyed) return;
     const clampedAlpha = Number.isNaN(alpha) ? 1.0 : Math.max(0.0, Math.min(1.0, alpha));
     this.currentAlpha = clampedAlpha;
+    if (this.lastRenderedAlpha === clampedAlpha) return;
+    this.lastRenderedAlpha = clampedAlpha;
     if (this.hpGraphics && this.hpGraphics.active && typeof this.hpGraphics.setAlpha === 'function') {
       this.hpGraphics.setAlpha(clampedAlpha);
     }
@@ -419,13 +430,20 @@ export class OverheadUI {
     this.intentGlyph = glyph;
     this.isIntentVisible = visible;
     if (this.indicator && this.indicator.active) {
-      this.indicator.setText(glyph);
-      this.indicator.setVisible(visible);
+      if (this.lastRenderedIntentGlyph !== glyph) {
+        this.lastRenderedIntentGlyph = glyph;
+        this.indicator.setText(glyph);
+      }
+      if (this.lastRenderedIntentVisible !== visible) {
+        this.lastRenderedIntentVisible = visible;
+        this.indicator.setVisible(visible);
+      }
     }
   }
 
   public setVisible(visible: boolean): void {
     if (this.isDestroyed) return;
+    this.lastRenderedIntentVisible = undefined;
     if (this.hpGraphics && typeof this.hpGraphics.setVisible === 'function') {
       this.hpGraphics.setVisible(visible);
     }

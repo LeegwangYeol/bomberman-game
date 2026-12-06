@@ -220,6 +220,7 @@ export class ChaserEnemy extends BaseEntity {
   }
 
   public onBombExploded(): void {
+    if (this.isDead || !this.active) return;
     if (this.activeBombs > 0) {
       this.activeBombs--;
     }
@@ -729,6 +730,7 @@ export class BomberEnemy extends BaseEntity {
   }
 
   public onBombExploded(): void {
+    if (this.isDead || !this.active) return;
     if (this.activeBombs > 0) {
       this.activeBombs--;
     }

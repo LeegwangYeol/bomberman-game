@@ -79,6 +79,7 @@ export class MiniBomberAlly extends BaseEntity {
   }
 
   public onBombExploded(): void {
+    if (this.isDead || !this.active) return;
     if (this.activeBombs > 0) {
       this.activeBombs--;
     }

@@ -105,6 +105,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   public tauntTarget: BaseEntity | null = null;
   public tauntedUntil: number = 0;
   public bossOwnerRef: { onMinionDefeated: () => void } | null = null;
+  public spawnGeneration: number = 1;
   public isDead: boolean = false;
   public moveSpeed: number = 70;
   public collisionRadius: number = 12;
@@ -370,6 +371,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     }
 
     this.isDead = false;
+    this.spawnGeneration = (this.spawnGeneration + 1) >>> 0 || 1;
     this.maxHp = this.baseMaxHp;
     this.hp = this.maxHp;
     this.invulnerableTimer = 0;
@@ -442,26 +444,10 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     this.hp = Math.max(0, this.hp - amount);
     this.invulnerableTimer = Math.max(this.invulnerableTimer || 0, this.iFrameDurationMs);
 
-    // Sprite flashing tween during i-frames
-    if (this.scene && this.scene.tweens && this.active) {
-      this.scene.tweens.add({
-        targets: this,
-        alpha: 0.3,
-        yoyo: true,
-        repeat: 3,
-        duration: 100,
-        onComplete: () => {
-          if (this.active && !this.isDead) {
-            this.setAlpha(1.0);
-          }
-        },
-      });
-    }
-
-    // Update HP bar
-    this.overheadUI.update(this.x, this.y, this.hp);
-
     if (this.hp <= 0) {
+      if (this.overheadUI) {
+        this.overheadUI.currentHp = 0;
+      }
       const s = this.scene as unknown as {
         triggerHitStop?: (durationMs: number) => void;
         cameraTrauma?: { addTrauma: (amount: number) => void };
@@ -475,6 +461,27 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
       this.die(currentTime);
       return true;
     }
+
+    // Sprite flashing tween during i-frames (only when entity survives hit)
+    if (this.scene && this.scene.tweens && this.active) {
+      const restoreEntityAlpha = () => {
+        if (this.active && !this.isDead && !this.isPhasing) {
+          this.setAlpha(1.0);
+        }
+      };
+      this.scene.tweens.add({
+        targets: this,
+        alpha: 0.3,
+        yoyo: true,
+        repeat: 3,
+        duration: 100,
+        onComplete: restoreEntityAlpha,
+        onStop: restoreEntityAlpha,
+      });
+    }
+
+    // Update HP bar
+    this.overheadUI.update(this.x, this.y, this.hp);
 
     return false;
   }
