@@ -245,6 +245,9 @@ export interface SerializedRunMeta {
   cosmicEssence?: number;
   matchSecondsRemaining?: number;
   chronoBonusSecondsGranted?: number;
+  bossRushIndex?: number;
+  nextBossDelayMs?: number;
+  nextCrisisDelayMs?: number;
 }
 
 export interface SerializedRelicRuntimeState {

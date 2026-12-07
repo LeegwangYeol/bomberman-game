@@ -586,6 +586,7 @@ const DEFAULT_FACING_OFFSET = Object.freeze({ x: 0, y: 1 });
 export class ShieldGuardAlly extends BaseEntity {
   public config = ALLY_ARCHETYPES.SHIELD_GUARD;
   private tauntTimer: number = 4000;
+  private actionIntentTimerMs: number = 0;
 
   constructor(scene: Phaser.Scene, x: number, y: number, texture: string = 'player') {
     super(
@@ -613,6 +614,7 @@ export class ShieldGuardAlly extends BaseEntity {
     super.reset();
     this.moveSpeed = 90;
     this.tauntTimer = 4000;
+    this.actionIntentTimerMs = 0;
     this.setTint(0x3b82f6);
     this.setScale(1.1, 1.1);
     this.defaultIntentGlyph = '🛡️';
@@ -634,6 +636,16 @@ export class ShieldGuardAlly extends BaseEntity {
       return;
     }
 
+    if (this.actionIntentTimerMs > 0) {
+      this.actionIntentTimerMs -= delta;
+      if (this.actionIntentTimerMs <= 0) {
+        this.actionIntentTimerMs = 0;
+        this.overheadUI.setIntent('🛡️', true);
+      }
+    } else if (!this.overheadUI.isIntentVisible) {
+      this.overheadUI.setIntent('🛡️', true);
+    }
+
     if (!player || !player.active) {
       this.setVelocity(0, 0);
       return;
@@ -643,6 +655,7 @@ export class ShieldGuardAlly extends BaseEntity {
     this.tauntTimer -= delta;
     if (this.tauntTimer <= 0) {
       this.tauntTimer = this.config.tauntIntervalMs;
+      this.actionIntentTimerMs = 900;
       this.overheadUI.setIntent('📢', true);
 
       // Visual taunt pulse ring (Zero-GC pooled via scene.circlePool)
@@ -754,6 +767,7 @@ export class ShieldGuardAlly extends BaseEntity {
       (Math.abs(this.x - playerPos.x) + Math.abs(this.y - playerPos.y)) / TILE_SIZE;
 
     if (distToExplosion <= this.config.domeAbsorbRadiusTiles || distToPlayer <= 2) {
+      this.actionIntentTimerMs = 900;
       this.overheadUI.setIntent('✨', true);
       const nowMs = (this.scene as { time?: { now?: number } } | undefined)?.time?.now ?? 0;
       this.takeDamage(1, sourceBombOwner || 'enemy', nowMs);

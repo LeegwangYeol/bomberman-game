@@ -238,6 +238,7 @@ export class HamsterBoss extends BaseBoss {
     // Head-on bomb hit breaks kinetic shield, triggers 3.0s dizzy stun and deals damage
     this.applyStun(3.0);
     this.takeBombDamage(1, 'bomb');
+    this.onTrapImpactResolved?.();
   }
 
   /**

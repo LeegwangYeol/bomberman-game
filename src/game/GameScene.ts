@@ -525,6 +525,12 @@ export default class GameScene extends Phaser.Scene {
   };
 
   private shieldVisual: Phaser.GameObjects.Graphics | null = null;
+  private lastShieldDrawX: number = -999999;
+  private lastShieldDrawY: number = -999999;
+  private lastShieldDrawBubble: boolean = false;
+  private lastShieldDrawSolar: boolean = false;
+  private lastShieldRenderedDepth: number = -999999;
+  private pendingBossTrapBomb: Phaser.Physics.Arcade.Sprite | null = null;
   public conveyors: ConveyorConfig[] = [...DEFAULT_CONVEYORS];
   private mapDecorations: Phaser.GameObjects.GameObject[] = [];
   private bgImage?: Phaser.GameObjects.Image | null = null;
@@ -977,21 +983,7 @@ export default class GameScene extends Phaser.Scene {
     if (this.activeGameMode === GameModeType.BOSS_RUSH && !this.isGameOver) {
       this.currentBossIndex = Math.max(0, this.currentBossIndex) + 1;
       if (this.currentBossIndex < BOSS_RUSH_SEQUENCE.length) {
-        const nextEntry = BOSS_RUSH_SEQUENCE[this.currentBossIndex];
-        const nextBossId =
-          nextEntry.id === 'void_devourer_avatar' ? 'boss_mutant_flora' : nextEntry.id;
-        if (this.nextBossTimer) {
-          this.nextBossTimer.remove?.(false);
-          this.nextBossTimer = null;
-        }
-        if (this.time?.delayedCall) {
-          this.nextBossTimer = this.time.delayedCall(1200, () => {
-            this.nextBossTimer = null;
-            if (!this.isGameOver && this.activeGameMode === GameModeType.BOSS_RUSH) {
-              this.startBossEncounter(nextBossId);
-            }
-          });
-        }
+        this.scheduleNextBossRushEncounter(1200);
       } else {
         // Boss Rush Gauntlet Complete Bonus!
         this.currentBossIndex = 0;
@@ -1060,6 +1052,66 @@ export default class GameScene extends Phaser.Scene {
     if (this.crisisBonusBombSlotsApplied > 0) {
       this.maxBombs = Math.max(BASE_MAX_BOMBS, this.maxBombs - this.crisisBonusBombSlotsApplied);
       this.crisisBonusBombSlotsApplied = 0;
+    }
+  }
+
+  private resetShieldVisualCache(): void {
+    this.lastShieldDrawX = -999999;
+    this.lastShieldDrawY = -999999;
+    this.lastShieldDrawBubble = false;
+    this.lastShieldDrawSolar = false;
+    this.lastShieldRenderedDepth = -999999;
+  }
+
+  private releaseShieldVisual(): void {
+    if (this.shieldVisual) {
+      if (this.graphicsPool) {
+        this.graphicsPool.release(this.shieldVisual);
+      } else {
+        this.shieldVisual.destroy();
+      }
+      this.shieldVisual = null;
+    }
+    this.resetShieldVisualCache();
+  }
+
+  private scheduleNextBossRushEncounter(delayMs: number = 1200): void {
+    if (this.currentBossIndex < 0 || this.currentBossIndex >= BOSS_RUSH_SEQUENCE.length) return;
+    const nextEntry = BOSS_RUSH_SEQUENCE[this.currentBossIndex];
+    const nextBossId =
+      nextEntry.id === 'void_devourer_avatar' ? 'boss_mutant_flora' : nextEntry.id;
+    if (this.nextBossTimer) {
+      this.nextBossTimer.remove?.(false);
+      this.nextBossTimer = null;
+    }
+    if (this.time?.delayedCall) {
+      this.nextBossTimer = this.time.delayedCall(delayMs, () => {
+        this.nextBossTimer = null;
+        if (!this.isGameOver && this.activeGameMode === GameModeType.BOSS_RUSH) {
+          this.startBossEncounter(nextBossId);
+        }
+      });
+    }
+  }
+
+  private scheduleNextCrisisSurvivalRound(delayMs: number = 1800): void {
+    if (this.nextCrisisTimer) {
+      this.nextCrisisTimer.remove?.(false);
+      this.nextCrisisTimer = null;
+    }
+    if (this.time?.delayedCall) {
+      this.nextCrisisTimer = this.time.delayedCall(delayMs, () => {
+        this.nextCrisisTimer = null;
+        if (!this.isGameOver && this.activeGameMode === GameModeType.CRISIS_SURVIVAL) {
+          this.hasRewardedActiveCrisis = false;
+          this.hasFailedActiveCrisis = false;
+          this.lastHandledEmpPulseCount = 0;
+          this.crisisManager.triggerRandomCrisis(true);
+          if (this.situationLog) {
+            this.situationLog.updateFromCrisisManager(this.crisisManager, Date.now(), true);
+          }
+        }
+      });
     }
   }
 
@@ -1237,6 +1289,35 @@ export default class GameScene extends Phaser.Scene {
     return true;
   }
 
+  private readonly _flushPendingBossTrapBomb = (): void => {
+    const bomb = this.pendingBossTrapBomb;
+    this.pendingBossTrapBomb = null;
+    if (bomb && bomb.active) {
+      if (typeof bomb.getData === 'function' && typeof bomb.setData === 'function') {
+        let trapBombId = bomb.getData('id') as string | undefined;
+        if (!trapBombId) {
+          trapBombId = this.allocBombId('bomb');
+          bomb.setData('id', trapBombId);
+        }
+        this.recordBossHitBombId(trapBombId);
+      }
+      const bCol = Math.floor(bomb.x / TILE_SIZE);
+      const bRow = Math.floor(bomb.y / TILE_SIZE);
+      this.explodeBomb(bomb, bRow, bCol);
+    }
+    if (this.activeBoss) {
+      if (this.bossHUD) {
+        this.bossHUD.setHp(this.activeBoss.currentHp);
+      }
+      if (
+        this.activeBoss.currentHp <= 0 ||
+        (this.activeBoss.bossState as BossState) === BossState.DEFEATED
+      ) {
+        this.handleActiveBossDefeated();
+      }
+    }
+  };
+
   private readonly _gummyLandingBombCheck = (): boolean => {
     const boss = this.activeBoss;
     if (!(boss instanceof GummyBearBoss) || !this.bombs) return false;
@@ -1252,9 +1333,7 @@ export default class GameScene extends Phaser.Scene {
           const bId =
             typeof bomb.getData === 'function' ? (bomb.getData('id') as string | undefined) : undefined;
           this.recordBossHitBombId(bId);
-          const bCol = Math.floor(bomb.x / TILE_SIZE);
-          const bRow = Math.floor(bomb.y / TILE_SIZE);
-          this.explodeBomb(bomb, bRow, bCol);
+          this.pendingBossTrapBomb = bomb;
           this.spawnFloatingText(landX, landY - 24, '👑 MASTERPLAY LURE (4.0s STUN)!', '#fbbf24');
           return true;
         }
@@ -1276,9 +1355,7 @@ export default class GameScene extends Phaser.Scene {
           const bId =
             typeof bomb.getData === 'function' ? (bomb.getData('id') as string | undefined) : undefined;
           this.recordBossHitBombId(bId);
-          const bCol = Math.floor(bomb.x / TILE_SIZE);
-          const bRow = Math.floor(bomb.y / TILE_SIZE);
-          this.explodeBomb(bomb, bRow, bCol);
+          this.pendingBossTrapBomb = bomb;
           this.spawnFloatingText(boss.x, boss.y - 24, '🐹 HEAD-ON BOMB TRAP (3.0s STUN)!', '#22d3ee');
           return true;
         }
@@ -1302,9 +1379,7 @@ export default class GameScene extends Phaser.Scene {
           const bId =
             typeof bomb.getData === 'function' ? (bomb.getData('id') as string | undefined) : undefined;
           this.recordBossHitBombId(bId);
-          const bCol = Math.floor(bomb.x / TILE_SIZE);
-          const bRow = Math.floor(bomb.y / TILE_SIZE);
-          this.explodeBomb(bomb, bRow, bCol);
+          this.pendingBossTrapBomb = bomb;
           this.spawnFloatingText(diveX, diveY - 24, '🧁 ROYAL DIVE CRATER TRAP (3.5s STUN)!', '#fbbf24');
           return true;
         }
@@ -1517,18 +1592,33 @@ export default class GameScene extends Phaser.Scene {
     ultimateChargeBonus: number,
     floatingText: string,
     color: string,
-    yOffset: number = 14
-  ): void {
+    yOffset: number = 14,
+    spawnParticles: boolean = false
+  ): boolean {
+    if (!enemy || !enemy.active || enemy.isDead) return false;
+    const ex = enemy.x;
+    const ey = enemy.y;
     if (typeof enemy.takeDamage === 'function') {
       enemy.takeDamage(damage, 'hazard', this.time.now);
     }
-    if (enemy.active && !enemy.isDead && typeof enemy.die === 'function') {
-      enemy.die(this.time.now);
+    if (enemy.active && !enemy.isDead) {
+      if (typeof enemy.die === 'function') {
+        enemy.die(this.time.now);
+      } else {
+        this.safeDisableSpriteBody(enemy);
+      }
     }
-    this.score += scoreBonus || 0;
-    this.addUltimateCharge(ultimateChargeBonus || 0);
-    this.emitStatsUpdate();
-    this.spawnFloatingText(enemy.x, enemy.y - yOffset, floatingText, color);
+    if (!enemy.active || enemy.isDead) {
+      this.score += scoreBonus || 0;
+      this.addUltimateCharge(ultimateChargeBonus || 0);
+      this.emitStatsUpdate();
+      this.spawnFloatingText(ex, ey - yOffset, floatingText, color);
+      if (spawnParticles) {
+        this.spawnPickupParticles(ex, ey, color);
+      }
+      return true;
+    }
+    return false;
   }
 
   private isTilePassableForPlayer(r: number, c: number, playerRow: number, playerCol: number): boolean {
@@ -2853,14 +2943,7 @@ export default class GameScene extends Phaser.Scene {
     }
     this.releaseAllActiveExplosions();
     this.floatingTextManager?.reset();
-    if (this.shieldVisual) {
-      if (this.graphicsPool) {
-        this.graphicsPool.release(this.shieldVisual);
-      } else {
-        this.shieldVisual.destroy();
-      }
-      this.shieldVisual = null;
-    }
+    this.releaseShieldVisual();
     this.isInvulnerable = false;
     this.shieldInvulnerableUntil = 0;
     this.isDashing = false;
@@ -2906,6 +2989,13 @@ export default class GameScene extends Phaser.Scene {
       }
       if (typeof state.meta.chronoBonusSecondsGranted === 'number' && Number.isFinite(state.meta.chronoBonusSecondsGranted)) {
         this.chronoBonusSecondsGranted = Math.max(0, Math.min(15, Math.floor(state.meta.chronoBonusSecondsGranted)));
+      }
+      if (
+        typeof state.meta.bossRushIndex === 'number' &&
+        Number.isFinite(state.meta.bossRushIndex) &&
+        state.meta.bossRushIndex >= 0
+      ) {
+        this.currentBossIndex = Math.floor(state.meta.bossRushIndex);
       }
       if (typeof state.meta.gameMode === 'string') {
         const gm = state.meta.gameMode.toUpperCase();
@@ -3819,6 +3909,18 @@ export default class GameScene extends Phaser.Scene {
           this.situationLog.updateFromCrisisManager(this.crisisManager, Date.now(), true);
         }
       }
+      if (
+        !this.isGameOver &&
+        this.activeGameMode === GameModeType.CRISIS_SURVIVAL &&
+        restoredCrisis?.getStage() === CrisisStage.RESOLVED
+      ) {
+        const crisisDelayMs =
+          typeof state.meta?.nextCrisisDelayMs === 'number' &&
+          Number.isFinite(state.meta.nextCrisisDelayMs)
+            ? Math.max(50, Math.min(1800, Math.round(state.meta.nextCrisisDelayMs)))
+            : 1800;
+        this.scheduleNextCrisisSurvivalRound(crisisDelayMs);
+      }
     } else if (state.crisis === null && this.crisisManager) {
       this.hasRewardedActiveCrisis = false;
       this.hasFailedActiveCrisis = false;
@@ -4308,8 +4410,23 @@ export default class GameScene extends Phaser.Scene {
           }
         }
       }
-    } else if (state.activeBoss === null && this.activeBoss) {
-      this.dismissBoss();
+    } else {
+      if (state.activeBoss === null && this.activeBoss) {
+        this.dismissBoss();
+      }
+      if (
+        !this.isGameOver &&
+        this.activeGameMode === GameModeType.BOSS_RUSH &&
+        !this.activeBoss &&
+        typeof state.meta?.nextBossDelayMs === 'number' &&
+        Number.isFinite(state.meta.nextBossDelayMs) &&
+        state.meta.nextBossDelayMs > 0 &&
+        this.currentBossIndex >= 0 &&
+        this.currentBossIndex < BOSS_RUSH_SEQUENCE.length
+      ) {
+        const bossDelayMs = Math.max(50, Math.min(1200, Math.round(state.meta.nextBossDelayMs)));
+        this.scheduleNextBossRushEncounter(bossDelayMs);
+      }
     }
 
     this.emitStatsUpdate();
@@ -4808,6 +4925,21 @@ export default class GameScene extends Phaser.Scene {
       }
     }
 
+    const nextBossTimerRef = this.nextBossTimer as { getRemaining?: () => number } | null;
+    const nextBossDelayMs =
+      this.activeGameMode === GameModeType.BOSS_RUSH && !serializedBoss && nextBossTimerRef !== null
+        ? typeof nextBossTimerRef.getRemaining === 'function'
+          ? Math.max(50, Math.round(nextBossTimerRef.getRemaining()))
+          : 1200
+        : 0;
+    const nextCrisisTimerRef = this.nextCrisisTimer as { getRemaining?: () => number } | null;
+    const nextCrisisDelayMs =
+      this.activeGameMode === GameModeType.CRISIS_SURVIVAL && nextCrisisTimerRef !== null
+        ? typeof nextCrisisTimerRef.getRemaining === 'function'
+          ? Math.max(50, Math.round(nextCrisisTimerRef.getRemaining()))
+          : 1800
+        : 0;
+
     return {
       version: 1,
       timestamp: Date.now(),
@@ -4824,6 +4956,12 @@ export default class GameScene extends Phaser.Scene {
         cosmicEssence: this.cosmicEssence || 0,
         matchSecondsRemaining: this.matchSecondsRemaining ?? 60,
         chronoBonusSecondsGranted: this.chronoBonusSecondsGranted || 0,
+        ...(this.activeGameMode === GameModeType.BOSS_RUSH &&
+        (this.currentBossIndex > 0 || nextBossDelayMs > 0)
+          ? { bossRushIndex: this.currentBossIndex }
+          : {}),
+        ...(nextBossDelayMs > 0 ? { nextBossDelayMs } : {}),
+        ...(nextCrisisDelayMs > 0 ? { nextCrisisDelayMs } : {}),
       },
       player: {
         x: this.player ? this.player.x : 60,
@@ -5285,14 +5423,7 @@ export default class GameScene extends Phaser.Scene {
       this.chronoStasisVisual.destroy();
       this.chronoStasisVisual = null;
     }
-    if (this.shieldVisual) {
-      if (this.graphicsPool) {
-        this.graphicsPool.release(this.shieldVisual);
-      } else {
-        this.shieldVisual.destroy();
-      }
-      this.shieldVisual = null;
-    }
+    this.releaseShieldVisual();
     if (this.playerDropShadow) {
       if (this.shadowPool) {
         this.shadowPool.release(this.playerDropShadow);
@@ -5402,6 +5533,8 @@ export default class GameScene extends Phaser.Scene {
       this.chronoStasisVisual = null;
     }
     this.shieldVisual = null;
+    this.resetShieldVisualCache();
+    this.pendingBossTrapBomb = null;
     this.playerDropShadow = undefined;
 
     this.releaseGroupAoShadows(this.blocks);
@@ -6859,14 +6992,17 @@ export default class GameScene extends Phaser.Scene {
     this.activeBoss = WaveDirector.createBoss(bossId, startX, startY);
     if (this.activeBoss instanceof GummyBearBoss) {
       this.activeBoss.landingBombCheck = this._gummyLandingBombCheck;
+      this.activeBoss.onTrapImpactResolved = this._flushPendingBossTrapBomb;
       this.activeBoss.attackManager = this.bossAttackManager;
     }
     if (this.activeBoss instanceof HamsterBoss) {
       this.activeBoss.headOnBombCheck = this._hamsterHeadOnBombCheck;
+      this.activeBoss.onTrapImpactResolved = this._flushPendingBossTrapBomb;
       this.activeBoss.attackManager = this.bossAttackManager;
     }
     if (this.activeBoss instanceof QueenBeeBoss) {
       this.activeBoss.diveCraterBombCheck = this._queenDiveCraterBombCheck;
+      this.activeBoss.onTrapImpactResolved = this._flushPendingBossTrapBomb;
       this.activeBoss.attackManager = this.bossAttackManager;
     }
     if (this.activeBoss instanceof MutantFloraBoss) {
@@ -6906,6 +7042,7 @@ export default class GameScene extends Phaser.Scene {
       this.bossHUD.dismissBoss();
     }
     this.bossHitBombIds.clear();
+    this.pendingBossTrapBomb = null;
     if (this.activeBoss) {
       const dismissedBoss = this.activeBoss;
       if (this.enemies && typeof this.enemies.getChildren === 'function') {
@@ -7657,19 +7794,31 @@ export default class GameScene extends Phaser.Scene {
       }
     }
 
-    // 8. Shield & Solar Overshield visual follow (single pooled Graphics slot)
+    // 8. Shield & Solar Overshield visual follow (single pooled Graphics slot with dirty-check guard)
     const hasSolarOvershield = Boolean(this.relicManager?.hasSolarShield);
     if (this.hasShield || hasSolarOvershield) {
       if (!this.shieldVisual) {
         this.shieldVisual = this.graphicsPool ? this.graphicsPool.acquire() : null;
+        this.resetShieldVisualCache();
         if (this.shieldVisual) {
           this.shieldVisual.setActive(true).setVisible(true);
           const pDepth =
-            RENDER_DEPTH.ENTITY_Y_BASE + this.player.y * RENDER_DEPTH.ENTITY_Y_SCALE;
-          this.shieldVisual.setDepth(pDepth + RENDER_DEPTH.OFFSET_SHIELD);
+            RENDER_DEPTH.ENTITY_Y_BASE + this.player.y * RENDER_DEPTH.ENTITY_Y_SCALE + RENDER_DEPTH.OFFSET_SHIELD;
+          this.shieldVisual.setDepth(pDepth);
+          this.lastShieldRenderedDepth = pDepth;
         }
       }
-      if (this.shieldVisual) {
+      if (
+        this.shieldVisual &&
+        (this.player.x !== this.lastShieldDrawX ||
+          this.player.y !== this.lastShieldDrawY ||
+          this.hasShield !== this.lastShieldDrawBubble ||
+          hasSolarOvershield !== this.lastShieldDrawSolar)
+      ) {
+        this.lastShieldDrawX = this.player.x;
+        this.lastShieldDrawY = this.player.y;
+        this.lastShieldDrawBubble = this.hasShield;
+        this.lastShieldDrawSolar = hasSolarOvershield;
         this.shieldVisual.clear();
         if (this.hasShield) {
           this.shieldVisual.lineStyle(2, 0x38bdf8, 0.85);
@@ -7687,12 +7836,7 @@ export default class GameScene extends Phaser.Scene {
         }
       }
     } else if (this.shieldVisual) {
-      if (this.graphicsPool) {
-        this.graphicsPool.release(this.shieldVisual);
-      } else {
-        this.shieldVisual.destroy();
-      }
-      this.shieldVisual = null;
+      this.releaseShieldVisual();
     }
 
     // 9. Collect active bomb tiles and multi-hazard danger masks for AI path avoidance (Zero-GC persistent FlatHazardMask)
@@ -7942,9 +8086,16 @@ export default class GameScene extends Phaser.Scene {
     if (this.player && this.player.active) {
       const playerBaseDepth =
         RENDER_DEPTH.ENTITY_Y_BASE + this.player.y * RENDER_DEPTH.ENTITY_Y_SCALE;
-      this.player.setDepth(playerBaseDepth + RENDER_DEPTH.OFFSET_SPRITE);
+      const playerSpriteDepth = playerBaseDepth + RENDER_DEPTH.OFFSET_SPRITE;
+      if (this.player.depth !== playerSpriteDepth) {
+        this.player.setDepth(playerSpriteDepth);
+      }
       if (this.shieldVisual && this.shieldVisual.active) {
-        this.shieldVisual.setDepth(playerBaseDepth + RENDER_DEPTH.OFFSET_SHIELD);
+        const shieldDepth = playerBaseDepth + RENDER_DEPTH.OFFSET_SHIELD;
+        if (this.lastShieldRenderedDepth !== shieldDepth) {
+          this.lastShieldRenderedDepth = shieldDepth;
+          this.shieldVisual.setDepth(shieldDepth);
+        }
       }
     }
 
@@ -8010,6 +8161,9 @@ export default class GameScene extends Phaser.Scene {
         if (!this.activeBoss.landingBombCheck) {
           this.activeBoss.landingBombCheck = this._gummyLandingBombCheck;
         }
+        if (!this.activeBoss.onTrapImpactResolved) {
+          this.activeBoss.onTrapImpactResolved = this._flushPendingBossTrapBomb;
+        }
         if (!this.activeBoss.attackManager) {
           if (!this.bossAttackManager) {
             this.bossAttackManager = new BossAttackManager();
@@ -8021,6 +8175,9 @@ export default class GameScene extends Phaser.Scene {
         if (!this.activeBoss.headOnBombCheck) {
           this.activeBoss.headOnBombCheck = this._hamsterHeadOnBombCheck;
         }
+        if (!this.activeBoss.onTrapImpactResolved) {
+          this.activeBoss.onTrapImpactResolved = this._flushPendingBossTrapBomb;
+        }
         if (!this.activeBoss.attackManager) {
           if (!this.bossAttackManager) {
             this.bossAttackManager = new BossAttackManager();
@@ -8031,6 +8188,9 @@ export default class GameScene extends Phaser.Scene {
       if (this.activeBoss instanceof QueenBeeBoss) {
         if (!this.activeBoss.diveCraterBombCheck) {
           this.activeBoss.diveCraterBombCheck = this._queenDiveCraterBombCheck;
+        }
+        if (!this.activeBoss.onTrapImpactResolved) {
+          this.activeBoss.onTrapImpactResolved = this._flushPendingBossTrapBomb;
         }
         if (!this.activeBoss.attackManager) {
           if (!this.bossAttackManager) {
@@ -8047,13 +8207,17 @@ export default class GameScene extends Phaser.Scene {
       }
 
       this.activeBoss.update(delta, this.player.x, this.player.y);
-
-      if (this.activeBoss instanceof GummyBearBoss && this.activeBoss.pendingCubSpawns > 0) {
-        const pendingCubs = this.activeBoss.consumePendingCubSpawns();
-        this.spawnGummyBossCubs(this.activeBoss, pendingCubs);
+      if (this.pendingBossTrapBomb) {
+        this._flushPendingBossTrapBomb();
       }
 
-      if (this.bossHUD && !this.bossHUD.getState().isStunned && this.activeBoss.bossState === BossState.STUNNED) {
+      if (this.activeBoss) {
+        if (this.activeBoss instanceof GummyBearBoss && this.activeBoss.pendingCubSpawns > 0) {
+          const pendingCubs = this.activeBoss.consumePendingCubSpawns();
+          this.spawnGummyBossCubs(this.activeBoss, pendingCubs);
+        }
+
+        if (this.bossHUD && !this.bossHUD.getState().isStunned && this.activeBoss.bossState === BossState.STUNNED) {
         if (this.activeBoss instanceof GummyBearBoss && this.activeBoss.stunTimerMs >= 3900) {
           this.bossHUD.setHp(this.activeBoss.currentHp);
           this.bossHUD.triggerStun(4.0, '👑 Masterplay Landing Lure!');
@@ -8241,6 +8405,7 @@ export default class GameScene extends Phaser.Scene {
             }
           }
         }
+      }
       }
 
       // Boss Dynamic Hazard Beam Collision (Environmental Overcharge)
@@ -8884,24 +9049,7 @@ export default class GameScene extends Phaser.Scene {
           }
 
           if (this.activeGameMode === GameModeType.CRISIS_SURVIVAL && !this.isGameOver) {
-            if (this.nextCrisisTimer) {
-              this.nextCrisisTimer.remove?.(false);
-              this.nextCrisisTimer = null;
-            }
-            if (this.time?.delayedCall) {
-              this.nextCrisisTimer = this.time.delayedCall(1800, () => {
-                this.nextCrisisTimer = null;
-                if (!this.isGameOver && this.activeGameMode === GameModeType.CRISIS_SURVIVAL) {
-                  this.hasRewardedActiveCrisis = false;
-                  this.hasFailedActiveCrisis = false;
-                  this.lastHandledEmpPulseCount = 0;
-                  this.crisisManager.triggerRandomCrisis(true);
-                  if (this.situationLog) {
-                    this.situationLog.updateFromCrisisManager(this.crisisManager, Date.now(), true);
-                  }
-                }
-              });
-            }
+            this.scheduleNextCrisisSurvivalRound(1800);
           }
 
           this.emitStatsUpdate();
@@ -8985,17 +9133,19 @@ export default class GameScene extends Phaser.Scene {
               const enemyHit = this.dynamicHazard.checkEnemyCollision(er, ec, isBoss);
               if (enemyHit.hit) {
                 if (enemyHit.isVaporized) {
-                  this.score += enemyHit.scoreBonus;
-                  this.addUltimateCharge(enemyHit.ultimateChargeBonus || 5);
-                  this.emitStatsUpdate();
-                  this.spawnFloatingText(enemy.x, enemy.y - 10, enemyHit.floatingText || '⚡ VAPORIZED!', '#38BDF8');
-                  this.spawnPickupParticles(enemy.x, enemy.y, '#38BDF8');
-                  this.dynamicHazardAudio?.playMinionVaporization();
-                  if (typeof enemy.takeDamage === 'function') {
-                    enemy.takeDamage(enemyHit.damage, 'hazard', this.time.now);
-                  }
-                  if (enemy.active && !enemy.isDead) {
-                    enemy.die(this.time.now);
+                  if (
+                    this.vaporizeMinionByHazard(
+                      enemy,
+                      enemyHit.damage,
+                      enemyHit.scoreBonus,
+                      enemyHit.ultimateChargeBonus || 5,
+                      enemyHit.floatingText || '⚡ VAPORIZED!',
+                      '#38BDF8',
+                      10,
+                      true
+                    )
+                  ) {
+                    this.dynamicHazardAudio?.playMinionVaporization();
                   }
                 } else if (enemyHit.isStunned && isBoss && this.activeBoss) {
                   this.handleBossHazardHit(enemy.x, enemy.y, 0.15, enemyHit.stunDurationMs, enemyHit.floatingText || '⚡ STUNNED (1.5s)!', '#FBBF24', 'Tachyon Stasis!');
@@ -13451,13 +13601,18 @@ export default class GameScene extends Phaser.Scene {
     }
 
     this.isGameOver = true;
-    if (this.shieldVisual) {
-      if (this.graphicsPool) {
-        this.graphicsPool.release(this.shieldVisual);
-      } else {
-        this.shieldVisual.destroy();
-      }
-      this.shieldVisual = null;
+    this.releaseShieldVisual();
+    if (this.activeChronoFreezeTimer) {
+      this.activeChronoFreezeTimer.remove?.(false);
+      this.activeChronoFreezeTimer = null;
+    }
+    if (this.chronoStasisVisual) {
+      this.chronoStasisVisual.destroy();
+      this.chronoStasisVisual = null;
+    }
+    if (this.aegisDomeVisual) {
+      this.aegisDomeVisual.destroy();
+      this.aegisDomeVisual = null;
     }
     if (this.cameraTrauma) {
       this.cameraTrauma.addTrauma(0.60);

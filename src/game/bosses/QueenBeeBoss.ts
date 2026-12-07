@@ -323,6 +323,7 @@ export class QueenBeeBoss extends BaseBoss {
     if (bombInCrater) {
       this.groundBoss(3.5);
       this.takeBombDamage(1, 'bomb');
+      this.onTrapImpactResolved?.();
     } else {
       if (this.attackManager) {
         this.attackManager.spawnShockwave(this.x, this.y, 92, 210);

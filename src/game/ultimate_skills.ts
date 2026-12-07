@@ -1080,8 +1080,9 @@ export function renderSuperNovaWave(
 export function renderChronoStasisVFX(scene: Phaser.Scene, durationMs: number = 5000): { destroy: () => void } {
   if (!scene || !scene.add || !scene.time || !scene.scale) return { destroy: () => {} };
 
-  const rPool = (scene as unknown as ISceneVfxPools).rectPool;
-  const gPool = (scene as unknown as ISceneVfxPools).graphicsPool;
+  const scenePools = scene as unknown as ISceneVfxPools;
+  const rPool = scenePools.rectPool;
+  const gPool = scenePools.graphicsPool;
 
   const overlay = rPool ? rPool.acquire() : scene.add.rectangle(
     scene.scale.width / 2,
@@ -1118,9 +1119,12 @@ export function renderChronoStasisVFX(scene: Phaser.Scene, durationMs: number = 
 
   let cleanedUp = false;
   let delayedTimer: Phaser.Time.TimerEvent | undefined;
+  let unregisterCleanup: (() => void) | undefined;
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    unregisterCleanup?.();
+    unregisterCleanup = undefined;
     if (delayedTimer && typeof delayedTimer.remove === 'function') {
       delayedTimer.remove(false);
       delayedTimer = undefined;
@@ -1144,6 +1148,7 @@ export function renderChronoStasisVFX(scene: Phaser.Scene, durationMs: number = 
       }
     }
   };
+  unregisterCleanup = scenePools.registerTransientVfxCleanup?.(cleanup);
 
   delayedTimer = scene.time?.delayedCall ? scene.time.delayedCall(durationMs, cleanup) : undefined;
 
@@ -1213,7 +1218,8 @@ export function createAegisDomeVisual(
 ): { update: (remainingMs: number) => void; destroy: () => void } {
   if (!scene || !scene.add) return { update: () => {}, destroy: () => {} };
 
-  const pool = (scene as unknown as ISceneVfxPools).graphicsPool;
+  const scenePools = scene as unknown as ISceneVfxPools;
+  const pool = scenePools.graphicsPool;
   const g = pool ? pool.acquire() : scene.add.graphics();
   if (!g) return { update: () => {}, destroy: () => {} };
   if (typeof g.setActive === 'function') g.setActive(true);
@@ -1223,10 +1229,13 @@ export function createAegisDomeVisual(
 
   let angle = 0;
   let domeDestroyed = false;
+  let unregisterDome: (() => void) | undefined;
 
   const destroy = () => {
     if (domeDestroyed) return;
     domeDestroyed = true;
+    unregisterDome?.();
+    unregisterDome = undefined;
     if (g) {
       if (pool) {
         if ((scene as unknown as ISceneVfxPools).graphicsPool === pool) {
@@ -1237,6 +1246,7 @@ export function createAegisDomeVisual(
       }
     }
   };
+  unregisterDome = scenePools.registerTransientVfxCleanup?.(destroy);
 
   const update = (remainingMs: number) => {
     if (!g || !g.active || !player || !player.active) return;

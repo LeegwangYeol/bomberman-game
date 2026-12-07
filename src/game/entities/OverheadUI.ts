@@ -72,6 +72,9 @@ export class OverheadUI {
   private lastRenderedIntentGlyph?: string;
   private lastRenderedIntentVisible?: boolean;
   private lastRenderedAlpha: number = -1;
+  private lastRenderedPosX: number = -999999;
+  private lastRenderedPosY: number = -999999;
+  private lastRenderedBaseDepth: number = -999999;
 
   private readonly _cachedRenderLayersBase: OverheadRenderLayers = {
     tier1_hp: { x: 0, y: 0, width: 24, height: 4, ratio: 1, segments: 1 },
@@ -122,6 +125,9 @@ export class OverheadUI {
     this.lastRenderedIntentGlyph = undefined;
     this.lastRenderedIntentVisible = undefined;
     this.lastRenderedAlpha = -1;
+    this.lastRenderedPosX = -999999;
+    this.lastRenderedPosY = -999999;
+    this.lastRenderedBaseDepth = -999999;
   }
 
   private acquireRenderObjects(): void {
@@ -238,6 +244,9 @@ export class OverheadUI {
       this.lastRenderedIntentVisible = false;
     }
     this.lastRenderedAlpha = this.currentAlpha;
+    this.lastRenderedPosX = -999999;
+    this.lastRenderedPosY = -999999;
+    this.lastRenderedBaseDepth = -999999;
   }
 
   /**
@@ -280,11 +289,15 @@ export class OverheadUI {
     const barX = effectiveX - this.barWidth / 2;
     const barY = effectiveY + this.tier1_hp_y_offset;
 
-    if (this.nameTag && this.nameTag.active) {
-      this.nameTag.setPosition(effectiveX, effectiveY + this.tier2_name_y_offset);
-    }
-    if (this.indicator && this.indicator.active) {
-      this.indicator.setPosition(effectiveX, effectiveY + this.tier3_intent_y_offset);
+    if (effectiveX !== this.lastRenderedPosX || effectiveY !== this.lastRenderedPosY) {
+      this.lastRenderedPosX = effectiveX;
+      this.lastRenderedPosY = effectiveY;
+      if (this.nameTag && this.nameTag.active) {
+        this.nameTag.setPosition(effectiveX, effectiveY + this.tier2_name_y_offset);
+      }
+      if (this.indicator && this.indicator.active) {
+        this.indicator.setPosition(effectiveX, effectiveY + this.tier3_intent_y_offset);
+      }
     }
 
     // Maintain continuous 2.5D dynamic depth synchronized with physical Y coordinate
@@ -385,11 +398,15 @@ export class OverheadUI {
     const barX = effectiveX - this.barWidth / 2;
     const barY = effectiveY + this.tier1_hp_y_offset;
 
-    if (this.nameTag && this.nameTag.active) {
-      this.nameTag.setPosition(effectiveX, effectiveY + this.tier2_name_y_offset);
-    }
-    if (this.indicator && this.indicator.active) {
-      this.indicator.setPosition(effectiveX, effectiveY + this.tier3_intent_y_offset);
+    if (effectiveX !== this.lastRenderedPosX || effectiveY !== this.lastRenderedPosY) {
+      this.lastRenderedPosX = effectiveX;
+      this.lastRenderedPosY = effectiveY;
+      if (this.nameTag && this.nameTag.active) {
+        this.nameTag.setPosition(effectiveX, effectiveY + this.tier2_name_y_offset);
+      }
+      if (this.indicator && this.indicator.active) {
+        this.indicator.setPosition(effectiveX, effectiveY + this.tier3_intent_y_offset);
+      }
     }
     this.renderHpBar(barX, barY);
   }
@@ -414,6 +431,8 @@ export class OverheadUI {
   public setDepth(baseDepth: number): void {
     if (this.isDestroyed) return;
     const safeDepth = Number.isFinite(baseDepth) ? baseDepth : RENDER_DEPTH.ENTITY_Y_BASE;
+    if (this.lastRenderedBaseDepth === safeDepth) return;
+    this.lastRenderedBaseDepth = safeDepth;
     if (this.hpGraphics && this.hpGraphics.active && typeof this.hpGraphics.setDepth === 'function') {
       this.hpGraphics.setDepth(safeDepth + RENDER_DEPTH.OFFSET_HP_BAR);
     }

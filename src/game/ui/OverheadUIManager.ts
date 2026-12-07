@@ -47,16 +47,23 @@ export class OverheadUIManager {
     for (let i = 0; i < active.length; i++) {
       const entity = active[i];
       const baseDepth = RENDER_DEPTH.ENTITY_Y_BASE + entity.y * RENDER_DEPTH.ENTITY_Y_SCALE;
-      if (typeof entity.setDepth === 'function') {
-        entity.setDepth(baseDepth + RENDER_DEPTH.OFFSET_SPRITE);
+      const spriteDepth = baseDepth + RENDER_DEPTH.OFFSET_SPRITE;
+      if (
+        typeof entity.setDepth === 'function' &&
+        (entity as unknown as { depth?: number }).depth !== spriteDepth
+      ) {
+        entity.setDepth(spriteDepth);
       }
       entity.overheadUI.setDepth(baseDepth);
     }
 
-    const playerObj = player as unknown as { setDepth?: (d: number) => unknown } | null | undefined;
+    const playerObj = player as unknown as { depth?: number; setDepth?: (d: number) => unknown } | null | undefined;
     if (player && playerObj && typeof playerObj.setDepth === 'function') {
-      const playerBaseDepth = RENDER_DEPTH.ENTITY_Y_BASE + player.y * RENDER_DEPTH.ENTITY_Y_SCALE;
-      playerObj.setDepth(playerBaseDepth + RENDER_DEPTH.OFFSET_SPRITE);
+      const playerSpriteDepth =
+        RENDER_DEPTH.ENTITY_Y_BASE + player.y * RENDER_DEPTH.ENTITY_Y_SCALE + RENDER_DEPTH.OFFSET_SPRITE;
+      if (playerObj.depth !== playerSpriteDepth) {
+        playerObj.setDepth(playerSpriteDepth);
+      }
     }
 
     // 2. Adaptive Name Tag LOD calculation

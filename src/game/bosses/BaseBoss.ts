@@ -95,6 +95,7 @@ export abstract class BaseBoss {
   // Environmental Hazard Interaction Guards
   public lastHazardHitTimestampMs: number = -Infinity;
   public readonly minHazardHitCooldownMs: number = 2500;
+  public onTrapImpactResolved?: () => void;
 
   // State Machine Timers
   public stateTimerMs: number = 0;
@@ -661,5 +662,7 @@ export abstract class BaseBoss {
    * Lifecycle cleanup hook for releasing pooled resources, timers, and audio.
    * Can be overridden by subclasses.
    */
-  public destroy(): void {}
+  public destroy(): void {
+    this.onTrapImpactResolved = undefined;
+  }
 }

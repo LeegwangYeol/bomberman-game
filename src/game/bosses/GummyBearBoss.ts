@@ -213,6 +213,7 @@ export class GummyBearBoss extends BaseBoss {
       this.isSquashedPancake = true;
       this.takeBombDamage(1, 'bomb');
       this.applyStun(4.0); // Extended 4.0s Stun!
+      this.onTrapImpactResolved?.();
       return;
     }
 

@@ -391,9 +391,13 @@ export class CritterNPC extends BaseEntity {
 
   protected override onDeath(_currentTime?: number): void {
     void _currentTime;
-    const sceneWithScore = this.scene as unknown as { score?: number };
+    const sceneWithScore = this.scene as unknown as {
+      score?: number;
+      emitStatsUpdate?: () => void;
+    };
     if (sceneWithScore && typeof sceneWithScore.score === 'number') {
       sceneWithScore.score += this.config.scoreReward;
+      sceneWithScore.emitStatsUpdate?.();
     }
   }
 

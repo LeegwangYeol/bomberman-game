@@ -3262,3 +3262,25 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - `tests/daily_cycle60_zerogc_gummy_cubs_bomb_owner_gen_overhead_dirty_soak.test.mjs` 신규 구축 (6대 통합 회귀 시나리오 및 10,000프레임 거미베어 보스 컵·스팀토이 타이탄 폭탄 넉백·풀링 폭탄병/아군 재부활·오버헤드 UI Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
     - 전체 테스트 스위트: **2,472 / 2,472 PASS (100% 통과, 0 실패, 0 스킵, +6 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1146ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+
+### 61) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): `OverheadUI`·`OverheadUIManager`·`shieldVisual` 위치/깊이 더티 체크 및 궁극기(`ChronoStasis`·`AegisDome`) 풀링 VFX 일시 정리 등록, 3종 보스(`GummyBear`·`QueenBee`·`Hamster`) 폭탄 함정 착지 후 지연 연쇄 기폭 및 1-HP 함정 처치 Null 방어, `BomberEnemy` 회피 중 피격 자폭 방지, `BOSS_RUSH`·`CRISIS_SURVIVAL` 라운드 전환 인터루드 세이브/복원 소프트락 해결 (Daily Auto-Maintenance: 2026-12-08 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **`OverheadUI`·`OverheadUIManager` 위치/깊이 더티 체크, `shieldVisual` 정지 프레임 재드로우 우회 및 궁극기 VFX 풀 회수 완결 (`OverheadUI.ts`, `OverheadUIManager.ts`, `ultimate_skills.ts`, `GameScene.ts`)**:
+       - `OverheadUI`에 `lastRenderedPosX`, `lastRenderedPosY`, `lastRenderedBaseDepth` 캐시(`resetRenderCache()` 및 `acquireRenderObjects()`에서 무효화)를 추가하고 `OverheadUIManager.update()`에 `.depth !== spriteDepth` 가드를 적용하여, 정지 상태 엔티티들의 매 60 FPS `setPosition()` 및 엔티티당 3회 `setDepth()` 중복 호출과 Phaser 디스플레이 리스트 깊이 재정렬 플래그 유발을 차단.
+       - `GameScene.update()`의 `shieldVisual`에 `lastShieldDrawX/Y/Bubble/Solar`·`lastShieldRenderedDepth` 더티 가드(`resetShieldVisualCache()`, `releaseShieldVisual()`)를 도입하여 실드 보유 정지 상태에서 매 프레임 `Graphics.clear()` 및 원형 지오메트리 재구축을 0회로 단축.
+       - `renderChronoStasisVFX`(`rectPool` + `graphicsPool`)와 `createAegisDomeVisual`(`graphicsPool`)을 `registerTransientVfxCleanup()`에 등록하고 치명타 `playerDie()` 시 즉시 해제하여, 지속 시간 만료 전 `abortPendingTransientEffects()`·세이브 복원·게임오버 발생 시에도 풀링 객체 누수가 0건이 되도록 보장.
+    2. **3종 보스(`GummyBearBoss`·`QueenBeeBoss`·`HamsterBoss`) 폭탄 함정 착지 후 지연 연쇄 기폭 및 1-HP 함정 격파 시 Null 참조 방어 (`BaseBoss.ts`, `GummyBearBoss.ts`, `QueenBeeBoss.ts`, `HamsterBoss.ts`, `GameScene.ts`)**:
+       - `BaseBoss`에 `onTrapImpactResolved?: () => void` 훅을 추가하고 `_gummyLandingBombCheck`·`_queenDiveCraterBombCheck`·`_hamsterHeadOnBombCheck`가 주 함정 폭탄을 `pendingBossTrapBomb`에 큐잉한 뒤, 보스가 착지·기절(`onTouchdown(true)` / `onDiveImpact(true)` / `onHeadOnBombCollision()`)로 전환된 직후 `_flushPendingBossTrapBomb()`로 기폭하도록 순서화.
+       - 주 함정 폭탄의 `id`를 `bossHitBombIds`에 선등록하여 단일 폭탄 함정은 정확히 `1 HP`만 차감하되, 인접 2번째 연쇄 폭탄·화산 파편·양자 얽힘 고스트 폭탄은 착지·기절 상태의 보스에게 150ms 콤보 버퍼 내 추가 타격(`총 2 HP`, `QueenBeeBoss` 공중 실드 헛소모 및 `HamsterBoss` 자이로 실드 튕김 방지)이 정상 적중하도록 수리했으며, 1-HP 보스가 함정 기폭으로 즉시 격파(`activeBoss = null`)될 때 `GameScene.update()` 후속 블록의 Null 역참조 크래시를 원천 차단.
+    3. **`BomberEnemy` 회피 중 피격 자폭 방지, `ShieldGuardAlly` 액션 인텐트 복귀, `CritterNPC` 점수 HUD 즉시 동기화 및 해저드 미니언 증발 일원화 (`EnemyEntities.ts`, `AllyEntities.ts`, `NeutralEntities.ts`, `GameScene.ts`)**:
+       - 2-HP `BomberEnemy`가 자신이 설치한 폭탄으로부터 회피 중(`EnemyState.EVADING`, `escapePath.length > 0 || activeBombs > 0`) 1 데미지를 입어 `hp === 1`이 될 때 `escapePath`를 덮어써 자폭하던 문제를 해결하여, 즉시 `enragedSpeed` 및 진홍 틴트(`0xec4899`)로 가속 회피를 완수한 뒤 `onBombExploded()` 시점에 `EnemyState.ENRAGED`(`😈`)로 전이되도록 교정.
+       - `ShieldGuardAlly`에 `actionIntentTimerMs`(`900ms`)를 추가하여 도발(`📢`)·폭발 흡수(`✨`) 배지가 영구 고착되지 않고 기본 `🛡️`로 자동 복귀하도록 개선하고, `CritterNPC.onDeath()` 시 `emitStatsUpdate()`를 호출하여 `+200` 점수가 React HUD에 즉시 반영되도록 보강했으며, `DynamicHazard` 미니언 처치를 `vaporizeMinionByHazard()`(`typeof enemy.die === 'function'` 가드 및 `safeDisableSpriteBody()` 폴백 포함)로 통합.
+    4. **`BOSS_RUSH` 및 `CRISIS_SURVIVAL` 라운드 간 인터루드 타이머 세이브/재개 소프트락 방어 (`PersistenceTypes.ts`, `GameScene.ts`)**:
+       - `scheduleNextBossRushEncounter()`와 `scheduleNextCrisisSurvivalRound()`를 추출하고 인터루드 대기 중(`nextBossTimer` / `nextCrisisTimer` 활성 시) `captureRunState()`가 `bossRushIndex`, `nextBossDelayMs`, `nextCrisisDelayMs`를 직렬화한 뒤 `onResumeRunState()`에서 잔여 딜레이 타이머를 재무장하여, 보스 격파 직후(1.2초) 또는 위기 해결 직후(1.8초) API 429/수동 저장 후 복원 시 다음 라운드가 영구 정지하던 소프트락을 해결.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle61_zerogc_overhead_depth_boss_trap_chains_bomber_evade_interlude_resume.test.mjs` 신규 구축 (6대 통합 회귀 시나리오 및 10,000프레임 3종 보스 연쇄 함정·폭탄병 피격 회피·이지스 도발·궁극기 VFX·오버헤드 UI 더티 캐시 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,478 / 2,478 PASS (100% 통과, 0 실패, 0 스킵, +6 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1176ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.

@@ -770,7 +770,12 @@ export class BomberEnemy extends BaseEntity {
   public override takeDamage(amount: number, sourceBombOwner?: string, currentTime: number = 0): boolean {
     const died = super.takeDamage(amount, sourceBombOwner, currentTime);
     if (!died && this.hp === 1) {
-      this.changeState(EnemyState.ENRAGED);
+      if (this.aiState === EnemyState.EVADING && (this.escapePath.length > 0 || this.activeBombs > 0)) {
+        this.moveSpeed = this.config.enragedSpeed;
+        this.setTint(0xec4899);
+      } else {
+        this.changeState(EnemyState.ENRAGED);
+      }
     }
     return died;
   }
