@@ -128,7 +128,20 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
   private _applyingTempTint: boolean = false;
   public dropShadow?: Phaser.GameObjects.Sprite;
   public dropShadowScale: number = 1.0;
+  private _lastShadowX: number = -999999;
+  private _lastShadowY: number = -999999;
+  private _lastShadowScaleX: number = -999999;
+  private _lastShadowScaleY: number = -999999;
+  private _lastShadowAlpha: number = -999999;
   public defaultIntentGlyph: string = '';
+
+  public resetDropShadowCache(): void {
+    this._lastShadowX = -999999;
+    this._lastShadowY = -999999;
+    this._lastShadowScaleX = -999999;
+    this._lastShadowScaleY = -999999;
+    this._lastShadowAlpha = -999999;
+  }
 
   public override setTint(topLeft?: number, topRight?: number, bottomLeft?: number, bottomRight?: number): this {
     if (!this._applyingTempTint) {
@@ -390,6 +403,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
     this._pendingStunDurationMs = 0;
     this._pendingSlowDurationMs = 0;
     this.displayOriginY = this.baseDisplayOriginY;
+    this.resetDropShadowCache();
 
     this.setAngle(0);
     this.setAlpha(1.0);
@@ -501,6 +515,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
         this.dropShadow.destroy();
       }
       this.dropShadow = undefined;
+      this.resetDropShadowCache();
     }
 
     // Trigger archetype-specific on-death behavior (splits, loot drops, score)
@@ -743,11 +758,13 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
 
     const typeLower = this.normalizedEntityType;
     if (typeLower === 'ghost') {
-      // Ghost float hover: smooth sine wave
+      // Ghost float hover: smooth sine wave (preserve solid 1.0 opacity while materialized)
       const hover = Math.sin(currentTime * 0.003) * 4;
       this.bobOffset = hover;
       this.displayOriginY = this.baseDisplayOriginY - hover;
-      this.setAlpha(0.7 + Math.abs(Math.sin(currentTime * 0.002)) * 0.25);
+      if (!(this as unknown as { isMaterialized?: boolean }).isMaterialized) {
+        this.setAlpha(0.7 + Math.abs(Math.sin(currentTime * 0.002)) * 0.25);
+      }
     } else if (isMoving && !this.isStunned) {
       const speedMag = Math.hypot(vx, vy);
       this.stepCycle += (delta / 1000) * (speedMag / 25);
@@ -796,18 +813,36 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
       }
     }
 
-    // Dynamic drop shadow update under entity (depth 6)
+    // Dynamic drop shadow update under entity (depth 6, dirty-checked to avoid redundant Phaser queueDepthSort)
     if (this.dropShadow && this.dropShadow.active) {
-      this.dropShadow.x = this.x;
-      this.dropShadow.y = this.y + 14;
+      const sx = this.x;
+      const sy = this.y + 14;
+      if (Math.abs(sx - this._lastShadowX) > 1e-4 || Math.abs(sy - this._lastShadowY) > 1e-4) {
+        this.dropShadow.x = sx;
+        this.dropShadow.y = sy;
+        this._lastShadowX = sx;
+        this._lastShadowY = sy;
+      }
       const hNorm = Math.max(0, this.bobOffset) / 20;
       const s = this.dropShadowScale > 0 ? this.dropShadowScale : 1.0;
-      this.dropShadow.setScale(
-        Math.max(0.4, 1.0 - hNorm * 0.25) * s,
-        Math.max(0.3, 0.7 - hNorm * 0.2) * s
-      );
-      this.dropShadow.setAlpha(Math.max(0.15, 0.45 - hNorm * 0.20));
-      this.dropShadow.setDepth(6);
+      const scaleX = Math.max(0.4, 1.0 - hNorm * 0.25) * s;
+      const scaleY = Math.max(0.3, 0.7 - hNorm * 0.2) * s;
+      if (
+        Math.abs(scaleX - this._lastShadowScaleX) > 1e-4 ||
+        Math.abs(scaleY - this._lastShadowScaleY) > 1e-4
+      ) {
+        this.dropShadow.setScale(scaleX, scaleY);
+        this._lastShadowScaleX = scaleX;
+        this._lastShadowScaleY = scaleY;
+      }
+      const shadowAlpha = Math.max(0.15, 0.45 - hNorm * 0.20);
+      if (Math.abs(shadowAlpha - this._lastShadowAlpha) > 1e-4) {
+        this.dropShadow.setAlpha(shadowAlpha);
+        this._lastShadowAlpha = shadowAlpha;
+      }
+      if (this.dropShadow.depth !== 6) {
+        this.dropShadow.setDepth(6);
+      }
     }
 
     this.overheadUI.update(this.x, this.y, this.hp);
@@ -828,6 +863,7 @@ export abstract class BaseEntity extends Phaser.Physics.Arcade.Sprite {
         this.dropShadow.destroy();
       }
       this.dropShadow = undefined;
+      this.resetDropShadowCache();
     }
     if (this.overheadUI) {
       this.overheadUI.destroy();

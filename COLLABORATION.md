@@ -3284,3 +3284,24 @@ Architect-4 및 VictoryAuditor-1 감사를 통해 발견된 과거 물리 및 �
     - `tests/daily_cycle61_zerogc_overhead_depth_boss_trap_chains_bomber_evade_interlude_resume.test.mjs` 신규 구축 (6대 통합 회귀 시나리오 및 10,000프레임 3종 보스 연쇄 함정·폭탄병 피격 회피·이지스 도발·궁극기 VFX·오버헤드 UI 더티 캐시 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
     - 전체 테스트 스위트: **2,478 / 2,478 PASS (100% 통과, 0 실패, 0 스킵, +6 테스트 순증)**.
     - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1176ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.
+
+
+### 62) 일일 정기 무한 진화(단일 에이전트 경량 유지보수): `TelegraphEngine` 유휴 더티 가드 및 `dropShadow` 깊이·트랜스폼 더티 체크, `executeNuclearBarrage` 폭발 풀 일시 정리 등록, 무장 지뢰(`LANDMINE`) 보스 함정 및 60-FPS 연속 점프·급강하 착지 함정 일원화, 적(`Chaser`·`Ghost`·`Bomber`) 돌진 중 기절 취소·인텐트 복구 및 궁극기 100 데미지 무적 프레임 관통 (Daily Auto-Maintenance: 2026-12-09 — 100% COMPLETE & VERIFIED)
+- **작업 개요 및 목적**:
+  - 세션명: `[세션명: 봄버맨 일일 무한 진화]` (스케줄 백그라운드 단일 에이전트 자율 유지보수, 서브에이전트 스웜 미사용).
+  - **핵심 성능·Zero-GC 풀링 및 무결성 수리 내역**:
+    1. **`TelegraphEngine` 유휴 프레임 더티 쇼트서킷, 플레이어·엔티티 `dropShadow` 깊이/변환 더티 체크 및 `NuclearBarrage` 폭발 스프라이트 풀 회수 완결 (`TelegraphEngine.ts`, `BaseEntity.ts`, `GameScene.ts`)**:
+       - `TelegraphEngine`에 `_spatialDirty`·`_rendererDirty` 플래그를 도입하여 보스전 중 활성 텔레그래프 슬롯이 0개일 때 매 60 FPS `tileDominantStage.fill(0)` / `tileRemainingTime.fill(999999)` 배열 초기화와 `Graphics.clear()` 재호출을 0회로 단축하되, `activeCount`가 0으로 복귀하는 전환 프레임(임팩트 완료 또는 `cancelAttack`)에는 정확히 1회 캔버스를 클리어하도록 보장.
+       - `BaseEntity.dropShadow`와 `GameScene.playerDropShadow`에 스칼라 위치·스케일·알파 캐시(`-999999` 센티널, `reset()`·`die()`·`destroy()`·`attachEntityDropShadow()`·`onResumeRunState()` 시 무효화) 및 `.depth !== 6` 가드를 적용하여 매 프레임 무조건 호출되던 `setDepth(6)`로 인한 Phaser 4 `DisplayList.queueDepthSort()` 재정렬 유발을 제거.
+       - `executeNuclearBarrage()`가 생성하는 280ms 풀링 폭발 스프라이트(`createExplosionSprite`)를 멱등 `releaseBarrageExp` 콜백으로 `registerTransientVfxCleanup()`에 등록하여, 폭격 도중 `abortPendingTransientEffects()`·궁극기 강제 해제·`playerDie()` 발생 시에도 활성 폭발 스프라이트가 물리 그룹에 잔류하지 않고 즉시 회수되도록 보강.
+    2. **무장 지뢰(`LANDMINE`) 대 보스 함정 판정 정상화 및 `isBossUntargetableOnFloor()` 기반 60-FPS 공중 점프·급강하 착지 함정 일원화 (`GameScene.ts`)**:
+       - Step 7(슬라이딩 폭탄·무장 지뢰)과 Step 11 바닥 충돌 판정을 `isBossUntargetableOnFloor(boss)` 헬퍼로 통합하여 `MutantFloraBoss.isUnderground`, `GummyBearBoss.isAirborne`, `QueenBeeBoss.isFlying`(`isDiving` 급강하 하강 구간 포함) 상태에서는 착지(`onTouchdown` / `onDiveImpact`) 전까지 공중 판정을 유지하도록 교정. 이를 통해 실제 60 FPS 연속 시뮬레이션에서 착지 직전 고도 하강 프레임에 일반 `2.5s` 충돌이 먼저 발동해 **4.0s Masterplay Landing Lure** 및 **3.5s Royal Dive Crater Trap**을 가로채거나 경고 레티클 완료 전 공중 접촉사시키던 결함을 해결.
+       - 보스 `INTRO`·`INTERMISSION` 컷신 중 무장 지뢰 조기 헛폭발을 차단하고, 돌진 중(`isDashing`)인 `HamsterBoss`가 무장 지뢰를 밟을 때 자이로 실드 0-데미지 튕김 대신 **3.0s Head-On Bomb Trap**(연쇄 폭탄 콤보 및 `BossHUD` 동기화 포함)이 발동하며, 지상 `GummyBearBoss` 등 지상 보스가 무장 지뢰를 밟을 때도 젤라틴 피부 0-데미지 튕김 대신 `handleBombBossCollision()`(`2.5s` 기절 + `1 HP` 피해)이 정확히 적용되도록 수리.
+    3. **적(`ChaserEnemy`·`GhostEnemy`·`BomberEnemy`) 돌진 중 기절 취소·포스트 스턴 인텐트 복원 및 100-데미지 궁극기 미니언 무적 프레임 관통 (`BaseEntity.ts`, `EnemyEntities.ts`, `GameScene.ts`)**:
+       - `ChaserEnemy.applyStun()` 오버라이드로 `WINDUP`(`⚠️`) 및 `ATTACK`(`⚡`, 240 px/s 돌진) 도중 기절 시 `stateTimer`·`attackDir`·`dashTargetTile`을 즉시 초기화하고 `TRACKING`으로 복귀시켜 기절 해제 직후 무경고 240 px/s 돌진이 재개되던 버그를 차단했으며, 기절/도발 종료 후 다음 활성 `updateAI()` 틱에서 `ChaserEnemy`(`!` / `💨`)와 `BomberEnemy`(`💣` / `😈` / `💨`)의 인텐트 배지가 즉시 복구되도록 개선.
+       - `GhostEnemy.applyStun()` 오버라이드로 에테르 돌진(`isDashing`) 중 기절 시 돌진 잔여 시간을 즉시 취소하고 기절 중 실체화(`isMaterialized`) 만료 정산 및 `BaseEntity.updateEntity()` 내 실체화 중 불투명도(`1.0`) 유지를 보장.
+       - 100-데미지 궁극기 타격(`METEOR_STRIKE`, `SUPER_NOVA`, `NUCLEAR_BARRAGE`, `AEGIS_OVERDRIVE` 접촉 반사) 직전 미니언의 `invulnerableTimer`를 초기화하여 직전 1-데미지 피격 무적 프레임이 남아 있던 `TankEnemy`·`BomberEnemy` 등이 궁극기를 무시하고 생존하던 현상을 제거.
+  - **신규 영구 방어 테스트 및 검증 지표**:
+    - `tests/daily_cycle62_zerogc_telegraph_shadows_boss_landmines_stun_interrupt_ultimates.test.mjs` 신규 구축 (5대 통합 회귀 시나리오 및 10,000프레임 `TelegraphEngine`·그림자 더티 가드·3종 보스 무장 지뢰 함정·적 돌진 기절 취소·핵폭격 중단 회수 Zero-GC 카오스 소크 테스트 전수 통과 — 전 오브젝트 풀 `verifyInvariants() === true`, 풀 동적 확장·누수 `0`건).
+    - 전체 테스트 스위트: **2,483 / 2,483 PASS (100% 통과, 0 실패, 0 스킵, +5 테스트 순증)**.
+    - 정적 분석 및 빌드: `npx tsc --noEmit` **0 에러**, `npm run lint` **0 에러 / 0 경고**, `npm run build` **성공 (Exit code 0, 1176ms 컴파일, 4/4 정적 라우트 사전 렌더링)**.

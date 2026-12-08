@@ -172,6 +172,18 @@ export class ChaserEnemy extends BaseEntity {
     this.changeState(EnemyState.TRACKING);
   }
 
+  public override applyStun(durationMs: number, nowOverrideMs?: number): void {
+    if (!Number.isFinite(durationMs) || durationMs <= 0 || this.isDead) return;
+    if (this.aiState === EnemyState.WINDUP || this.aiState === EnemyState.ATTACK) {
+      this.stateTimer = 0;
+      this.attackDir.x = 0;
+      this.attackDir.y = 0;
+      this.dashTargetTile = null;
+      this.aiState = EnemyState.TRACKING;
+    }
+    super.applyStun(durationMs, nowOverrideMs);
+  }
+
   public changeState(newState: EnemyState) {
     if (this.aiState === newState) return;
     this.aiState = newState;
@@ -301,6 +313,9 @@ export class ChaserEnemy extends BaseEntity {
         this.changeState(EnemyState.TRACKING);
         return;
       }
+      if (!this.overheadUI.isIntentVisible) {
+        this.overheadUI.setIntent('💨', true);
+      }
 
       if (!steerAlongPath(this, this.escapePath, this.config.trackSpeed)) {
         this.setVelocity(0, 0);
@@ -358,6 +373,9 @@ export class ChaserEnemy extends BaseEntity {
       case EnemyState.PATROL:
       case EnemyState.TRACKING:
       case EnemyState.HUNTING: {
+        if (this.aiState !== EnemyState.PATROL && !this.overheadUI.isIntentVisible) {
+          this.overheadUI.setIntent('!', true);
+        }
         // Line-of-sight check for corridor charge
         if ((er === pr || ec === pc) && dist <= 4) {
           if (this.hasLineOfSight(er, ec, pr, pc, map)) {
@@ -807,6 +825,9 @@ export class BomberEnemy extends BaseEntity {
         this.changeState(this.hp === 1 ? EnemyState.ENRAGED : EnemyState.HUNTING);
         return;
       }
+      if (!this.overheadUI.isIntentVisible) {
+        this.overheadUI.setIntent('💨', true);
+      }
 
       const currentSpeed = this.hp === 1 ? this.config.enragedSpeed : this.config.evadeSpeed;
       if (!steerAlongPath(this, this.escapePath, currentSpeed)) {
@@ -818,6 +839,13 @@ export class BomberEnemy extends BaseEntity {
     if (!player || !player.active) {
       this.setVelocity(0, 0);
       return;
+    }
+
+    if (this.aiState !== EnemyState.PATROL && !this.overheadUI.isIntentVisible) {
+      this.overheadUI.setIntent(
+        this.aiState === EnemyState.ENRAGED || this.hp === 1 ? '😈' : '💣',
+        true
+      );
     }
 
     const er = Math.floor(this.y / TILE_SIZE);
@@ -1344,6 +1372,17 @@ export class GhostEnemy extends BaseEntity {
     this.overheadUI.setIntent('👻', true);
   }
 
+  public override applyStun(durationMs: number, nowOverrideMs?: number): void {
+    if (!Number.isFinite(durationMs) || durationMs <= 0 || this.isDead) return;
+    if (this.isDashing) {
+      this.isDashing = false;
+      this.dashRemainingMs = 0;
+      this.dashDir.x = 0;
+      this.dashDir.y = 0;
+    }
+    super.applyStun(durationMs, nowOverrideMs);
+  }
+
   public updateAI(
     delta: number,
     currentTime: number,
@@ -1366,6 +1405,10 @@ export class GhostEnemy extends BaseEntity {
     this.updateEntity(delta, currentTime);
 
     if (this.isStunned) {
+      if (this.isMaterialized && currentTime >= this.materializeUntil) {
+        this.isMaterialized = false;
+        this.setAlpha(0.65);
+      }
       this.setVelocity(0, 0);
       return;
     }

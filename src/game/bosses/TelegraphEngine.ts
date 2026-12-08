@@ -110,6 +110,8 @@ export class TelegraphEngine {
   // 7. Attack Management State
   private nextAttackId: number = 1;
   private onImpactCallback: ((attackId: number, tileIdx: number) => void) | null = null;
+  private _spatialDirty: boolean = false;
+  private _rendererDirty: boolean = false;
 
   // 8. Pre-allocated Zero-GC Result Ring Buffers (eliminates per-call heap allocations while keeping consecutive return refs distinct)
   private readonly _scratchInternalCoverage: {
@@ -205,6 +207,7 @@ export class TelegraphEngine {
 
   public setRenderer(renderer: ITelegraphRenderer): void {
     this.renderer = renderer;
+    this._rendererDirty = this._activeCount > 0;
   }
 
   public setOnImpactCallback(cb: (attackId: number, tileIdx: number) => void): void {
@@ -497,6 +500,9 @@ export class TelegraphEngine {
       registeredCount++;
     }
 
+    if (registeredCount > 0) {
+      this._rendererDirty = true;
+    }
     this.rebuildSpatialDominance();
 
     res.success = true;
@@ -548,6 +554,7 @@ export class TelegraphEngine {
     }
 
     if (removed > 0) {
+      this._rendererDirty = true;
       this.rebuildSpatialDominance();
     }
     return removed;
@@ -559,9 +566,12 @@ export class TelegraphEngine {
    */
   public update(deltaMs: number): void {
     if (deltaMs <= 0 || !Number.isFinite(deltaMs)) return;
+    if (this._activeCount === 0 && !this._spatialDirty) return;
 
     let i = 0;
     while (i < this._activeCount && i < MAX_TELEGRAPH_TILES) {
+      this._spatialDirty = true;
+      this._rendererDirty = true;
       const remaining = this.slotRemainingTimeMs[i] - deltaMs;
       this.slotRemainingTimeMs[i] = remaining;
 
@@ -636,6 +646,7 @@ export class TelegraphEngine {
         this.tileRemainingTime[idx] = rem;
       }
     }
+    this._spatialDirty = false;
   }
 
   private recalculateActiveWalkableDanger(): void {
@@ -654,9 +665,17 @@ export class TelegraphEngine {
    */
   public render(timeMs: number): void {
     if (!this.renderer) return;
-    this.renderer.clear();
 
-    if (this._activeCount === 0) return;
+    if (this._activeCount === 0) {
+      if (this._rendererDirty) {
+        this.renderer.clear();
+        this._rendererDirty = false;
+      }
+      return;
+    }
+
+    this.renderer.clear();
+    this._rendererDirty = true;
 
     const g = this.renderer;
 
@@ -778,6 +797,7 @@ export class TelegraphEngine {
   public reset(): void {
     this._activeCount = 0;
     this._activeWalkableDangerCount = 0;
+    this._spatialDirty = false;
     this.activeTileMask.fill(0);
     this.tileRefCount.fill(0);
     this.tileDominantStage.fill(0);
@@ -785,6 +805,7 @@ export class TelegraphEngine {
     if (this.renderer) {
       this.renderer.clear();
     }
+    this._rendererDirty = false;
   }
 
   public destroy(): void {

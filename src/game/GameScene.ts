@@ -1055,6 +1055,22 @@ export default class GameScene extends Phaser.Scene {
     }
   }
 
+  private isBossUntargetableOnFloor(boss: BaseBoss): boolean {
+    return (
+      (boss instanceof MutantFloraBoss && boss.isUnderground) ||
+      (boss instanceof GummyBearBoss && boss.isAirborne) ||
+      (boss instanceof QueenBeeBoss && boss.isFlying)
+    );
+  }
+
+  private resetPlayerDropShadowCache(): void {
+    this.lastPlayerShadowX = -999999;
+    this.lastPlayerShadowY = -999999;
+    this.lastPlayerShadowScaleX = -999999;
+    this.lastPlayerShadowScaleY = -999999;
+    this.lastPlayerShadowAlpha = -999999;
+  }
+
   private resetShieldVisualCache(): void {
     this.lastShieldDrawX = -999999;
     this.lastShieldDrawY = -999999;
@@ -2430,6 +2446,11 @@ export default class GameScene extends Phaser.Scene {
   public bombSparkEmitter?: Phaser.GameObjects.Particles.ParticleEmitter;
   public blockDebrisEmitter?: Phaser.GameObjects.Particles.ParticleEmitter;
   public playerDropShadow?: Phaser.GameObjects.Sprite | null;
+  private lastPlayerShadowX: number = -999999;
+  private lastPlayerShadowY: number = -999999;
+  private lastPlayerShadowScaleX: number = -999999;
+  private lastPlayerShadowScaleY: number = -999999;
+  private lastPlayerShadowAlpha: number = -999999;
   public playerStepCycle: number = 0;
   public playerBobOffset: number = 0;
   private lastHitStopMs: number = 0;
@@ -2474,11 +2495,18 @@ export default class GameScene extends Phaser.Scene {
   }
 
   public attachEntityDropShadow(
-    entity: { x: number; y: number; dropShadow?: Phaser.GameObjects.Sprite; dropShadowScale?: number },
+    entity: {
+      x: number;
+      y: number;
+      dropShadow?: Phaser.GameObjects.Sprite;
+      dropShadowScale?: number;
+      resetDropShadowCache?: () => void;
+    },
     scale: number = 1.0
   ): void {
     const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
     entity.dropShadowScale = safeScale;
+    entity.resetDropShadowCache?.();
     if (entity.dropShadow) {
       if (this.shadowPool) {
         this.shadowPool.release(entity.dropShadow);
@@ -2541,14 +2569,38 @@ export default class GameScene extends Phaser.Scene {
       }
     }
 
-    // Dynamic drop shadow under player (depth 6) with height modulation
+    // Dynamic drop shadow under player (depth 6) with height modulation & dirty-check guard
     if (this.playerDropShadow && this.playerDropShadow.active) {
-      this.playerDropShadow.x = this.player.x;
-      this.playerDropShadow.y = this.player.y + 14;
+      const sx = this.player.x;
+      const sy = this.player.y + 14;
+      if (
+        Math.abs(sx - this.lastPlayerShadowX) > 1e-4 ||
+        Math.abs(sy - this.lastPlayerShadowY) > 1e-4
+      ) {
+        this.playerDropShadow.x = sx;
+        this.playerDropShadow.y = sy;
+        this.lastPlayerShadowX = sx;
+        this.lastPlayerShadowY = sy;
+      }
       const hNorm = Math.max(0, this.playerBobOffset) / 20;
-      this.playerDropShadow.setScale(Math.max(0.4, 1.0 - hNorm * 0.25), Math.max(0.3, 0.7 - hNorm * 0.2));
-      this.playerDropShadow.setAlpha(Math.max(0.15, 0.45 - hNorm * 0.20));
-      this.playerDropShadow.setDepth(6);
+      const scaleX = Math.max(0.4, 1.0 - hNorm * 0.25);
+      const scaleY = Math.max(0.3, 0.7 - hNorm * 0.2);
+      if (
+        Math.abs(scaleX - this.lastPlayerShadowScaleX) > 1e-4 ||
+        Math.abs(scaleY - this.lastPlayerShadowScaleY) > 1e-4
+      ) {
+        this.playerDropShadow.setScale(scaleX, scaleY);
+        this.lastPlayerShadowScaleX = scaleX;
+        this.lastPlayerShadowScaleY = scaleY;
+      }
+      const shadowAlpha = Math.max(0.15, 0.45 - hNorm * 0.20);
+      if (Math.abs(shadowAlpha - this.lastPlayerShadowAlpha) > 1e-4) {
+        this.playerDropShadow.setAlpha(shadowAlpha);
+        this.lastPlayerShadowAlpha = shadowAlpha;
+      }
+      if (this.playerDropShadow.depth !== 6) {
+        this.playerDropShadow.setDepth(6);
+      }
     }
   }
 
@@ -3101,6 +3153,7 @@ export default class GameScene extends Phaser.Scene {
         this.player.setPosition(state.player.x, state.player.y);
         this.player.body?.reset(state.player.x, state.player.y);
         this.playerDropShadow?.setPosition?.(state.player.x, state.player.y + 14);
+        this.resetPlayerDropShadowCache();
       }
       if (state.player.facing) {
         this.playerFacing = state.player.facing;
@@ -5432,6 +5485,7 @@ export default class GameScene extends Phaser.Scene {
       }
       this.playerDropShadow = undefined;
     }
+    this.resetPlayerDropShadowCache();
 
     // Clear standalone map decorations (conveyor markers, portal visual runes, background)
     if (this.bgImage) {
@@ -5536,6 +5590,7 @@ export default class GameScene extends Phaser.Scene {
     this.resetShieldVisualCache();
     this.pendingBossTrapBomb = null;
     this.playerDropShadow = undefined;
+    this.resetPlayerDropShadowCache();
 
     this.releaseGroupAoShadows(this.blocks);
     this.releaseGroupAoShadows(this.walls);
@@ -6036,9 +6091,16 @@ export default class GameScene extends Phaser.Scene {
       this.playerDropShadow = (this.shadowPool ? this.shadowPool.acquire() : null) ?? undefined;
       if (this.playerDropShadow) {
         this.playerDropShadow.setActive(true).setVisible(true).setPosition(this.player.x, this.player.y + 14);
-        this.playerDropShadow.setDepth(6);
+        if (this.playerDropShadow.depth !== 6) {
+          this.playerDropShadow.setDepth(6);
+        }
         this.playerDropShadow.setAlpha(0.45);
         this.playerDropShadow.setScale(1.0, 0.7);
+        this.lastPlayerShadowX = this.player.x;
+        this.lastPlayerShadowY = this.player.y + 14;
+        this.lastPlayerShadowScaleX = 1.0;
+        this.lastPlayerShadowScaleY = 0.7;
+        this.lastPlayerShadowAlpha = 0.45;
       }
     }
 
@@ -6275,6 +6337,9 @@ export default class GameScene extends Phaser.Scene {
         const enemy = enemyObj as BaseEntity;
         if (enemy && enemy.active) {
           if ('takeDamage' in enemy && typeof (enemy as BaseEntity).takeDamage === 'function') {
+            if ('invulnerableTimer' in enemy && typeof enemy.invulnerableTimer === 'number') {
+              enemy.invulnerableTimer = 0;
+            }
             const died = (enemy as BaseEntity).takeDamage(
               ULTIMATE_SKILLS.AEGIS_OVERDRIVE.reflectDamage ?? 100,
               'player',
@@ -7629,16 +7694,7 @@ export default class GameScene extends Phaser.Scene {
 
         // Check collision with active boss (grounded / surfaced only)
         if (this.activeBoss && this.activeBoss.bossState !== BossState.DEFEATED) {
-          const bossUntargetableOnFloor =
-            (this.activeBoss instanceof MutantFloraBoss && this.activeBoss.isUnderground) ||
-            (this.activeBoss instanceof GummyBearBoss &&
-              this.activeBoss.isAirborne &&
-              this.activeBoss.leapElevation > 20) ||
-            (this.activeBoss instanceof QueenBeeBoss &&
-              this.activeBoss.isFlying &&
-              !this.activeBoss.isDiving &&
-              this.activeBoss.altitude > 20);
-          if (!bossUntargetableOnFloor) {
+          if (!this.isBossUntargetableOnFloor(this.activeBoss)) {
             const bossDist = Phaser.Math.Distance.Between(bomb.x, bomb.y, this.activeBoss.x, this.activeBoss.y);
             if (bossDist < (this.activeBoss.config.colliderRadius || 35) + 16) {
               this.handleBombBossCollision(bomb, bRow, bCol, true);
@@ -7745,7 +7801,7 @@ export default class GameScene extends Phaser.Scene {
               bomb.setScale?.(0.92, 0.92);
               bomb.setAlpha?.(0.28);
             }
-            let mineTriggered = false;
+            let enemyMineTriggered = false;
             if (this.enemies) {
               const eList = this.enemies.getChildren();
               for (let ei = 0; ei < eList.length; ei++) {
@@ -7757,32 +7813,66 @@ export default class GameScene extends Phaser.Scene {
                   eDist < eRadius + 18 ||
                   (Math.floor(enemy.y / TILE_SIZE) === bRow && Math.floor(enemy.x / TILE_SIZE) === bCol)
                 ) {
-                  mineTriggered = true;
+                  enemyMineTriggered = true;
                   break;
                 }
               }
             }
-            if (!mineTriggered && this.activeBoss && this.activeBoss.bossState !== BossState.DEFEATED) {
-              const bossUntargetable =
-                (this.activeBoss instanceof MutantFloraBoss && this.activeBoss.isUnderground) ||
-                (this.activeBoss instanceof GummyBearBoss &&
-                  this.activeBoss.isAirborne &&
-                  this.activeBoss.leapElevation > 20) ||
-                (this.activeBoss instanceof QueenBeeBoss &&
-                  this.activeBoss.isFlying &&
-                  !this.activeBoss.isDiving &&
-                  this.activeBoss.altitude > 20);
-              if (!bossUntargetable) {
-                const bossDist = Phaser.Math.Distance.Between(bomb.x, bomb.y, this.activeBoss.x, this.activeBoss.y);
-                if (bossDist < (this.activeBoss.config.colliderRadius || 35) + 18) {
-                  mineTriggered = true;
-                }
-              }
-            }
-            if (mineTriggered) {
+            if (enemyMineTriggered) {
               this.spawnFloatingText(bomb.x, bomb.y - 20, '💥 MINE TRIGGERED!', '#f59e0b');
               this.explodeBomb(bomb, bRow, bCol);
               continue;
+            }
+            if (this.activeBoss) {
+              const bossSt = this.activeBoss.bossState;
+              const bossTargetableOnMine =
+                bossSt !== BossState.DEFEATED &&
+                bossSt !== BossState.INTRO &&
+                bossSt !== BossState.INTERMISSION &&
+                !this.isBossUntargetableOnFloor(this.activeBoss);
+              if (bossTargetableOnMine) {
+                const bossDist = Phaser.Math.Distance.Between(bomb.x, bomb.y, this.activeBoss.x, this.activeBoss.y);
+                if (bossDist < (this.activeBoss.config.colliderRadius || 35) + 18) {
+                  this.spawnFloatingText(bomb.x, bomb.y - 20, '💥 MINE TRIGGERED!', '#f59e0b');
+                  if (this.activeBoss instanceof HamsterBoss && this.activeBoss.isDashing) {
+                    const hamster = this.activeBoss;
+                    if (!hamster.onTrapImpactResolved) {
+                      hamster.onTrapImpactResolved = this._flushPendingBossTrapBomb;
+                    }
+                    let bId =
+                      typeof bomb.getData === 'function'
+                        ? (bomb.getData('id') as string | undefined)
+                        : undefined;
+                    if (!bId && typeof bomb.setData === 'function') {
+                      bId = this.allocBombId('bomb');
+                      bomb.setData('id', bId);
+                    }
+                    this.recordBossHitBombId(bId);
+                    this.pendingBossTrapBomb = bomb;
+                    this.spawnFloatingText(
+                      hamster.x,
+                      hamster.y - 24,
+                      '🐹 HEAD-ON BOMB TRAP (3.0s STUN)!',
+                      '#22d3ee'
+                    );
+                    hamster.onHeadOnBombCollision();
+                    if (this.pendingBossTrapBomb) {
+                      this._flushPendingBossTrapBomb();
+                    }
+                    if (
+                      this.activeBoss &&
+                      (this.activeBoss.bossState as BossState) === BossState.STUNNED &&
+                      this.bossHUD
+                    ) {
+                      this.bossHUD.setHp(this.activeBoss.currentHp);
+                      this.bossHUD.triggerStun(3.0, '🐹 Head-On Bomb Trap!');
+                    }
+                  } else {
+                    this.handleBombBossCollision(bomb, bRow, bCol, false);
+                  }
+                  continue;
+                }
+              }
             }
           }
         }
@@ -8240,15 +8330,7 @@ export default class GameScene extends Phaser.Scene {
         this.activeBoss.audio.playFlightBuzz(this.time?.now ?? Date.now());
       }
 
-      const bossUntargetableOnFloor =
-        (this.activeBoss instanceof MutantFloraBoss && this.activeBoss.isUnderground) ||
-        (this.activeBoss instanceof GummyBearBoss &&
-          this.activeBoss.isAirborne &&
-          this.activeBoss.leapElevation > 20) ||
-        (this.activeBoss instanceof QueenBeeBoss &&
-          this.activeBoss.isFlying &&
-          !this.activeBoss.isDiving &&
-          this.activeBoss.altitude > 20);
+      const bossUntargetableOnFloor = this.isBossUntargetableOnFloor(this.activeBoss);
       const bossInCutscene =
         this.activeBoss.bossState === BossState.INTRO ||
         this.activeBoss.bossState === BossState.INTERMISSION ||
@@ -13864,8 +13946,14 @@ export default class GameScene extends Phaser.Scene {
                       const er = Math.floor(e.y / TILE_SIZE);
                       const ec = Math.floor(e.x / TILE_SIZE);
                       if (er === tr && ec === tc) {
-                        const targetEntity = e as unknown as { takeDamage?: (damage: number, source: string, time: number) => boolean };
+                        const targetEntity = e as unknown as {
+                          invulnerableTimer?: number;
+                          takeDamage?: (damage: number, source: string, time: number) => boolean;
+                        };
                         if (typeof targetEntity.takeDamage === 'function') {
+                          if (typeof targetEntity.invulnerableTimer === 'number') {
+                            targetEntity.invulnerableTimer = 0;
+                          }
                           const died = targetEntity.takeDamage(100, 'player', this.time.now);
                           if (died) {
                             this.handlePlayerEnemyKillRewards(e as unknown as BaseEntity, true);
@@ -13967,8 +14055,14 @@ export default class GameScene extends Phaser.Scene {
                   const er = Math.floor(enemy.y / TILE_SIZE);
                   const ec = Math.floor(enemy.x / TILE_SIZE);
                   if (er === r && ec === c) {
-                    const targetEntity = enemy as unknown as { takeDamage?: (damage: number, source: string, time: number) => boolean };
+                    const targetEntity = enemy as unknown as {
+                      invulnerableTimer?: number;
+                      takeDamage?: (damage: number, source: string, time: number) => boolean;
+                    };
                     if (typeof targetEntity.takeDamage === 'function') {
+                      if (typeof targetEntity.invulnerableTimer === 'number') {
+                        targetEntity.invulnerableTimer = 0;
+                      }
                       const died = targetEntity.takeDamage(100, 'player', this.time.now);
                       if (died) {
                         this.handlePlayerEnemyKillRewards(enemy as unknown as BaseEntity, true);
@@ -14136,8 +14230,14 @@ export default class GameScene extends Phaser.Scene {
               const er = Math.floor(enemy.y / TILE_SIZE);
               const ec = Math.floor(enemy.x / TILE_SIZE);
               if (er === r && ec === c) {
-                const targetEntity = enemy as unknown as { takeDamage?: (damage: number, source: string, time: number) => boolean };
+                const targetEntity = enemy as unknown as {
+                  invulnerableTimer?: number;
+                  takeDamage?: (damage: number, source: string, time: number) => boolean;
+                };
                 if (typeof targetEntity.takeDamage === 'function') {
+                  if (typeof targetEntity.invulnerableTimer === 'number') {
+                    targetEntity.invulnerableTimer = 0;
+                  }
                   const died = targetEntity.takeDamage(100, 'player', this.time.now);
                   if (died) {
                     this.handlePlayerEnemyKillRewards(enemy as unknown as BaseEntity, true);
@@ -14166,10 +14266,20 @@ export default class GameScene extends Phaser.Scene {
 
           const exp = this.createExplosionSprite(targetX, targetY, 'player');
           if (exp) {
-            const cleanupTimer = this.scheduleTransientCall(280, () => {
+            let expReleased = false;
+            let unregisterBarrageExp: (() => void) | undefined;
+            const releaseBarrageExp = () => {
+              if (expReleased) return;
+              expReleased = true;
+              unregisterBarrageExp?.();
+              unregisterBarrageExp = undefined;
               exp.setData?.('expCleanupTimer', undefined);
-              if (exp.active) { this.safeDisableSpriteBody(exp); }
-            });
+              if (exp.active) {
+                this.safeDisableSpriteBody(exp);
+              }
+            };
+            unregisterBarrageExp = this.registerTransientVfxCleanup?.(releaseBarrageExp);
+            const cleanupTimer = this.scheduleTransientCall(280, releaseBarrageExp);
             exp.setData?.('expCleanupTimer', cleanupTimer);
           }
         });
